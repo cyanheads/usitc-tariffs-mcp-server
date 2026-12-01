@@ -26,19 +26,21 @@ import {
 export const searchHtsTool = tool('usitc_search_hts', {
   title: 'Search published HTS classifications',
   description:
-    'Search published USITC descriptions or complete HTS code prefixes in source order. codePrefix keeps only matches under a chapter or code before counting and paging. Matches are flat published rows with unresolved rates; call usitc_get_heading for legal ancestry and usitc_lookup_duty_rate for exact base rate columns. Follow nextCursor with identical arguments for all remaining matches.',
+    'Search published USITC descriptions or HTS identifiers. Text matches rank by distinct whole words in each description, with source order breaking ties. Identifier matches stay in source order. codePrefix filters by chapter or code before ranking and paging. Matches are flat published rows with unresolved rates; call usitc_get_heading for legal ancestry and usitc_lookup_duty_rate for base rate columns. Use usitc_browse_chapter to look up a chapter, and follow nextCursor with identical arguments for remaining matches.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     query: z
       .string()
       .regex(QUERY_INPUT.pattern, QUERY_INPUT.message)
-      .describe('Nonblank commodity text or an HTS code prefix; preserve leading zeros.'),
+      .describe(
+        'Commodity text or a 4-, 6-, 8- or 10-digit HTS identifier, bare or separated consistently by dots, hyphens or single spaces. Preserve leading zeros. Other inputs, including short numbers and decimals, are keyword searches.',
+      ),
     codePrefix: z
       .string()
       .regex(CODE_PREFIX_INPUT.pattern, CODE_PREFIX_INPUT.message)
       .optional()
       .describe(
-        'Keep only matches whose published number starts with this two-digit chapter or four-, six- or eight-digit code, bare or dotted; blank means omitted.',
+        'Keep only matches whose published number starts with this two-digit chapter or four-, six- or eight-digit code, bare or separated consistently by dots, hyphens or single spaces. Blank means omitted.',
       ),
     ...paginationInputShape(25),
   }),

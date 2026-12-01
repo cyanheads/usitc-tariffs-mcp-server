@@ -20,8 +20,8 @@ import {
   withRetry,
 } from '@cyanheads/mcp-ts-core/utils';
 import {
-  type Chapter99Source,
   type EditionResult,
+  type NotesDocumentSource,
   type Release,
   type ReleaseRecord,
   type RowsSnapshot,
@@ -48,11 +48,12 @@ const pacer = createPacer({
   cooldown: { baseMs: 1000, maxMs: 45_000 },
 });
 
+type NotesRequest = { endpoint: 'getChapterNotes' | 'getSectionNotes'; chapter: string };
 type Request =
   | { endpoint: 'currentRelease' | 'releaseList' }
   | { endpoint: 'search'; keyword: string }
   | { endpoint: 'exportList'; from: string; to: string }
-  | { endpoint: 'getChapterNotes' };
+  | NotesRequest;
 type Operation = {
   signal: AbortSignal;
   callerSignal: AbortSignal | undefined;
@@ -79,8 +80,9 @@ export interface UsitcDependencies {
 /** Edition-scoped component access for a tool assembling more than one source. */
 export interface UsitcEditionSession {
   getChapter(chapter: string): Promise<RowsSnapshot>;
-  getChapter99Source(): Promise<Chapter99Source>;
+  getChapter99Source(): Promise<NotesDocumentSource>;
   getHeading(heading: string): Promise<RowsSnapshot>;
+  getNotesDocument(document: 'section' | 'chapter', chapter: string): Promise<NotesDocumentSource>;
   getReleases(): Promise<ReleaseRecord[]>;
   getRowsSnapshot(snapshotId: string): Promise<RowsSnapshot>;
   release: Release;
@@ -100,7 +102,8 @@ function requestUrl(request: Request): URL {
       url.searchParams.set('styles', 'false');
       break;
     case 'getChapterNotes':
-      url.searchParams.set('doc', '99');
+    case 'getSectionNotes':
+      url.searchParams.set('doc', request.chapter);
       break;
     case 'currentRelease':
     case 'releaseList':
@@ -206,8 +209,7 @@ function normalizeRow(
 ): TariffRow {
   const sourceFields: TariffRow['sourceFields'] = Object.create(null);
   for (const [key, value] of Object.entries(row)) {
-    if (!mappedRowKeys.has(key) && !appRowKeys.has(key) && value !== undefined)
-      sourceFields[key] = value;
+    if (!mappedRowKeys.has(key) && !appRowKeys.has(key) && value != null) sourceFields[key] = value;
   }
   return {
     nodeId: `${release}:${digest.slice(0, NODE_DIGEST_HEX)}:${ordinal}`,
@@ -225,7 +227,7 @@ function normalizeRow(
     ...(row.footnotes !== undefined && { footnotes: row.footnotes }),
     ...(row.quotaQuantity !== undefined && { quotaQuantity: row.quotaQuantity }),
     ...(row.additionalDuties !== undefined && { additionalDuties: row.additionalDuties }),
-    ...(row.addiitionalDuties !== undefined && { addiitionalDuties: row.addiitionalDuties }),
+    ...(row.addiitionalDuties != null && { addiitionalDuties: row.addiitionalDuties }),
     sourceFields,
   };
 }
@@ -277,7 +279,7 @@ export class UsitcService {
   }
 
   /** Decode the declared Chapter 99 charset; callers must derive and discard the HTML. */
-  getChapter99Source(ctx: Context): Promise<EditionResult<Chapter99Source>> {
+  getChapter99Source(ctx: Context): Promise<EditionResult<NotesDocumentSource>> {
     return this.assemble(ctx, (session) => session.getChapter99Source());
   }
 
@@ -321,36 +323,13 @@ export class UsitcService {
               to: `${chapter}99.99.99.99`,
             });
           },
-          getChapter99Source: async () => {
-            fetched = true;
-            const body = await this.request({ endpoint: 'getChapterNotes' }, op);
-            const charset = /charset\s*=\s*["']?([^;\s"']+)/i.exec(body.contentType ?? '')?.[1];
-            if (!charset)
-              throw serviceUnavailable('USITC Chapter 99 source did not declare a charset.', {
-                reason: 'notes_structure_changed',
-                retryable: false,
-              });
-            let html: string;
-            try {
-              html = new TextDecoder(charset, { fatal: true }).decode(body.bytes);
-            } catch (cause) {
-              throw serviceUnavailable(
-                'USITC Chapter 99 charset could not be decoded.',
-                { reason: 'notes_structure_changed', retryable: false },
-                { cause },
-              );
-            }
-            const component = {
-              html,
-              charset,
-              digest: body.digest,
-              release: metadata.release,
-              source: body.source,
-              notices: [CONSISTENCY_NOTICE],
-            };
-            components.push(component);
-            return component;
-          },
+          getChapter99Source: () =>
+            notes({ endpoint: 'getChapterNotes', chapter: '99' }, 'Chapter 99'),
+          getNotesDocument: (document, chapter) =>
+            notes(
+              { endpoint: document === 'section' ? 'getSectionNotes' : 'getChapterNotes', chapter },
+              document === 'section' ? 'Section Notes' : 'Chapter Notes',
+            ),
           getReleases: async () => {
             fetched = true;
             const body = await this.request({ endpoint: 'releaseList' }, op);
@@ -358,6 +337,39 @@ export class UsitcService {
             components.push({ release: metadata.release, source: body.source, notices: [] });
             return records;
           },
+        };
+        const notes = async (
+          request: NotesRequest,
+          label: string,
+        ): Promise<NotesDocumentSource> => {
+          fetched = true;
+          const body = await this.request(request, op);
+          const charset = /charset\s*=\s*["']?([^;\s"']+)/i.exec(body.contentType ?? '')?.[1];
+          if (!charset)
+            throw serviceUnavailable(`USITC ${label} source did not declare a charset.`, {
+              reason: 'notes_structure_changed',
+              retryable: false,
+            });
+          let html: string;
+          try {
+            html = new TextDecoder(charset, { fatal: true }).decode(body.bytes);
+          } catch (cause) {
+            throw serviceUnavailable(
+              `USITC ${label} charset could not be decoded.`,
+              { reason: 'notes_structure_changed', retryable: false },
+              { cause },
+            );
+          }
+          const component = {
+            html,
+            charset,
+            digest: body.digest,
+            release: metadata.release,
+            source: body.source,
+            notices: [CONSISTENCY_NOTICE],
+          };
+          components.push(component);
+          return component;
         };
         const rows = async (request: Request): Promise<RowsSnapshot> => {
           const key = requestUrl(request).href;
@@ -587,14 +599,13 @@ export class UsitcService {
             const signal = AbortSignal.any([queueSignal, controller.signal]);
             try {
               const url = requestUrl(request);
+              const html =
+                request.endpoint === 'getChapterNotes' || request.endpoint === 'getSectionNotes';
               const response = await this.fetch(url, {
                 signal,
                 redirect: 'manual',
                 headers: {
-                  Accept:
-                    request.endpoint === 'getChapterNotes'
-                      ? 'text/plain, text/html'
-                      : 'application/json',
+                  Accept: html ? 'text/plain, text/html' : 'application/json',
                 },
               });
               if (!response.ok) {
@@ -614,10 +625,7 @@ export class UsitcService {
               const bytes = await readBody(response, signal);
               signal.throwIfAborted();
               // Every JSON endpoint is screened here, before json() parses the body.
-              if (
-                request.endpoint !== 'getChapterNotes' &&
-                HTML_DOCUMENT.test(new TextDecoder().decode(bytes))
-              )
+              if (!html && HTML_DOCUMENT.test(new TextDecoder().decode(bytes)))
                 throw serviceUnavailable('USITC returned HTML instead of JSON.');
               return {
                 bytes,

@@ -91,6 +91,11 @@ export interface NoteFragment {
 const CODE = /(?<![\w.])(?:\d{4}\.\d{2}\.\d{2}(?:\.?\d{2})?|\d{10}|\d{8})(?!\w|\.[\w.])/g;
 const EXCEPTION =
   /\b(?:except|other than|excluding|exclusions?|notwithstanding|do not apply|does not apply|shall not apply|not subject to)\b/i;
+const HEADING_EXCEPTION =
+  /^\s*Except as provided in headings?\s+99\d{2}\.\d{2}\.\d{2}(?:,\s*99\d{2}\.\d{2}\.\d{2})*(?:,?\s+(?:and|or)\s+99\d{2}\.\d{2}\.\d{2})?,\s*(?=(?:the\s+)?(?:articles?|products?)\b)/i;
+// Preserve decimals, initialisms and line-wrapped enumerations. The source also uses '?' for quotes.
+const CLAUSE_BREAK =
+  /(?<!\b[A-Za-z])\.(?=\s)|;(?=\s+[A-Z][a-z])|(?<=\d)[ \t]*\r?\n\s*(?=[A-Z][a-z])/;
 const BLOCKS = new Set([
   'div',
   'p',
@@ -143,16 +148,23 @@ function chapter99Headings(digits: readonly string[]): string[] {
 
 /** Reviewed published product-of names; uncertain or qualified country scope remains unknown. */
 export function productCountry(text: string): 'CN' | 'CA' | undefined {
+  return countryScope(text.replace(HEADING_EXCEPTION, ''));
+}
+
+function countryScope(text: string, allowRepeated = false): 'CN' | 'CA' | undefined {
   if (EXCEPTION.test(text) || /\b(?:if|unless|provided that|subject to whether)\b/i.test(text))
     return undefined;
-  if ([...text.matchAll(/\bproducts? of\b/gi)].length !== 1) return undefined;
-  const scopes = [...text.matchAll(/\bproducts? of (China|Canada)\b/gi)];
-  const [scope] = scopes;
-  if (scopes.length !== 1 || !scope) return undefined;
-  const tail = text.slice(scope.index + scope[0].length);
-  // A coordinated or alternative country is not an exclusive single-country scope.
-  if (/^\s*(?:,(?!\s*as provided\b)|and\b|or\b|\/)/i.test(tail)) return undefined;
-  return scope[0].toLowerCase().endsWith('china') ? 'CN' : 'CA';
+  let country: 'CN' | 'CA' | undefined;
+  for (const scope of text.matchAll(/\bproducts? of\b(?:\s+(China|Canada)\b)?/gi)) {
+    if (!scope[1] || (country && !allowRepeated)) return undefined;
+    const next = scope[1].toLowerCase() === 'china' ? 'CN' : 'CA';
+    if (country && country !== next) return undefined;
+    const tail = text.slice(scope.index + scope[0].length);
+    // A coordinated or alternative country is not an exclusive single-country scope.
+    if (/^\s*(?:,(?!\s*as provided\b)|and\b|or\b|\/)/i.test(tail)) return undefined;
+    country = next;
+  }
+  return country;
 }
 
 /** Compiler annotations remain source text but cannot supply a positive legal clause or list entry. */
@@ -421,7 +433,7 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
         !/\b(?:subject to|appl(?:y|ies)|imposed by|under heading)\b/i.test(sentence)
       )
         continue;
-      const countryCode = productCountry(sentence);
+      const countryCode = countryScope(sentence, true);
       links.push({
         heading: headings[0] ?? '',
         governingNoteId: passage.noteId,
@@ -479,7 +491,7 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
     mentions,
     coverage: {
       status: 'partial',
-      parserVersion: 'chapter99-2',
+      parserVersion: 'chapter99-3',
       sourceDigest: source.sourceDigest,
       supportedGrammar: GRAMMARS,
       totalNoteBlocks: passages.length,
@@ -494,7 +506,7 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
         'Only exact 8/10-digit mentions and bounded positive same-note list links are indexed.',
         'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
         'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
-        'Country scope recognizes only reviewed single positive product(s)-of-China or Canada clauses; other or qualified wording remains unknown.',
+        'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
         'Published status words do not establish current enforceability.',
         CLEARANCE_LIMITATION,
       ],
@@ -593,11 +605,22 @@ export function findChapter99Evidence(
       }
       const headings = chapter99Headings(passage.codeMentions);
       if (links.length === 0) {
-        const relation = EXCEPTION.test(passage.text) ? 'exclusion_or_exception' : 'context_only';
+        const exceptionHeadings = passage.text
+          .split(CLAUSE_BREAK)
+          .filter((clause) => EXCEPTION.test(clause))
+          .map(codes)
+          .filter((mentions) => mentions.includes(matchedCode))
+          .map(chapter99Headings);
+        const relation = (heading?: string) =>
+          exceptionHeadings.some(
+            (scoped) => !heading || scoped.length === 0 || scoped.includes(heading),
+          )
+            ? ('exclusion_or_exception' as const)
+            : ('context_only' as const);
         if (headings.length && passage.locatorStatus === 'recognized')
           for (const heading of headings)
-            evidence.push(record(passage, heading, relation, 'mention'));
-        else unmappedEvidence.push(record(passage, undefined, relation, 'mention'));
+            evidence.push(record(passage, heading, relation(heading), 'mention'));
+        else unmappedEvidence.push(record(passage, undefined, relation(), 'mention'));
       }
     }
   function deduplicate(items: Chapter99Evidence[]): Chapter99Evidence[] {

@@ -4,7 +4,7 @@
  */
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { CODE_INPUT, normalizeCode } from '../../../services/reference/reference-service.js';
+import { CODE_INPUT, normalizeInputCode } from '../../../services/reference/reference-service.js';
 import { pageNotice, readCursor } from '../../../services/tariffs/pagination.js';
 import { TariffService } from '../../../services/tariffs/tariff-service.js';
 import { getUsitcService } from '../../../services/usitc/usitc-service.js';
@@ -22,13 +22,15 @@ import {
 export const getHeadingTool = tool('usitc_get_heading', {
   title: 'Inspect an HTS heading and ancestry',
   description:
-    'Inspect a four-, six-, eight- or ten-digit HTS classification and its complete indented descendants, including unnamed superior rows. Published section titles are retained separately in sections, outside legal ancestry. Ancestry is built from the whole containing heading before filtering. Each parent and inherited-rate source has an exact nodeId follow-up. Chapters 98 and 99 preserve published forest roots without inventing four-digit records.',
+    'Inspect a four-, six-, eight- or ten-digit HTS classification and its complete indented descendants, including unnamed superior rows. Published section titles are retained separately in sections, outside legal ancestry. Ancestry is built from the whole containing heading before filtering. Each parent and inherited-rate source has an exact nodeId follow-up. Chapters 98 and 99 preserve published forest roots without inventing four-digit records. For chapter or section note references in chapters 01–98, use usitc_browse_chapter with view notes.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     code: z
       .string()
       .regex(CODE_INPUT.pattern, CODE_INPUT.message)
-      .describe('Four-, six-, eight- or ten-digit HTS code, bare or conventionally dotted.'),
+      .describe(
+        'Four-, six-, eight- or ten-digit HTS code, bare or separated consistently by dots, hyphens or spaces at the standard boundaries.',
+      ),
     nodeId: z
       .string()
       .optional()
@@ -96,7 +98,7 @@ export const getHeadingTool = tool('usitc_get_heading', {
     },
   ],
   async handler(input, ctx) {
-    const code = normalizeCode(input.code).code;
+    const code = normalizeInputCode(input.code).code;
     const nodeId = input.nodeId?.trim() || undefined;
     const cursor = readCursor(input.cursor, 'usitc_get_heading', {
       code,

@@ -14,6 +14,12 @@ import {
   quantityUnitNames,
   verifiedEditions,
 } from './program-data.js';
+import {
+  statisticalNotesEdition,
+  statisticalNotesUrl,
+  statisticalUnits,
+  verifiedStatisticalEditions,
+} from './statistical-units.js';
 
 /** A supported HTS classification precision, measured in digits. */
 export type CodeLength = 4 | 6 | 8 | 10;
@@ -29,6 +35,8 @@ export interface NormalizedCode {
 /** Bare 4/6/8/10 digits, or dots at the conventional boundaries (including NNNN.NN.NNNN). */
 const CODE_ALTERNATION = String.raw`\d{4}(?:\d{2}){0,3}|\d{4}\.\d{2}(?:\.\d{2}){0,2}|\d{4}\.\d{2}\.\d{4}`;
 const CODE_FORM = new RegExp(`^(?:${CODE_ALTERNATION})$`);
+const INPUT_CODE_ALTERNATION = String.raw`${CODE_ALTERNATION}|\d{4}(?:-\d{2}){1,3}|\d{4}(?: \d{2}){1,3}`;
+const INPUT_CODE_FORM = new RegExp(`^(?:${INPUT_CODE_ALTERNATION})$`);
 
 /**
  * A schema pattern and the message a caller receives when input fails it. `\s` matches exactly
@@ -42,15 +50,15 @@ export interface InputPattern {
 }
 /** Required `code` on the heading, duty and additional-duty tools; handlers keep per-tool lengths. */
 export const CODE_INPUT: InputPattern = {
-  pattern: new RegExp(String.raw`^\s*(?:${CODE_ALTERNATION})\s*$`),
+  pattern: new RegExp(String.raw`^\s*(?:${INPUT_CODE_ALTERNATION})\s*$`),
   message:
-    'Write the code as 4, 6, 8 or 10 digits, bare or dotted at the conventional HTS boundaries: 8507, 8507.60, 8507.60.00, 8507.60.00.30 or 8507.60.0030.',
+    'Write the code as 4, 6, 8 or 10 digits, bare or separated consistently by dots, hyphens or single spaces: 8507, 8507.60, 8507-60-00 or 8507 60 00 30. The dotted compact suffix 8507.60.0030 is also accepted.',
 };
 /** Optional `candidateCode`; blank means omitted, and the handler keeps the Chapter 99 checks. */
 export const CANDIDATE_CODE_INPUT: InputPattern = {
-  pattern: new RegExp(String.raw`^\s*(?:(?:${CODE_ALTERNATION})\s*)?$`),
+  pattern: new RegExp(String.raw`^\s*(?:(?:${INPUT_CODE_ALTERNATION})\s*)?$`),
   message:
-    'Use a returned Chapter 99 candidate number, bare or dotted (99038803 or 9903.88.03), or omit candidateCode.',
+    'Use a returned Chapter 99 candidate number, bare or separated consistently by dots, hyphens or single spaces (99038803, 9903.88.03, 9903-88-03 or 9903 88 03), or omit candidateCode.',
 };
 /** Optional `countryCode`; blank means omitted, and the handler keeps ISO assignment. */
 export const COUNTRY_INPUT: InputPattern = {
@@ -70,15 +78,16 @@ export const QUERY_INPUT: InputPattern = {
 };
 /** Optional search `codePrefix`: a two-digit chapter or a 4/6/8-digit code; blank means omitted. */
 export const CODE_PREFIX_INPUT: InputPattern = {
-  pattern: /^\s*(?:(?:\d{2}|\d{4}(?:\d{2}){0,2}|\d{4}\.\d{2}(?:\.\d{2})?)\s*)?$/,
+  pattern:
+    /^\s*(?:(?:\d{2}|\d{4}(?:\d{2}){0,2}|\d{4}(?:\.\d{2}){1,2}|\d{4}(?:-\d{2}){1,2}|\d{4}(?: \d{2}){1,2})\s*)?$/,
   message:
-    'Use a two-digit chapter or a four-, six- or eight-digit code, bare or dotted (61, 6109, 6109.10 or 6109.10.00), or omit codePrefix.',
+    'Use a two-digit chapter or a four-, six- or eight-digit code, bare or separated consistently by dots, hyphens or single spaces (61, 6109, 6109.10, 6109-10-00 or 6109 10), or omit codePrefix.',
 };
 
 const SPI_CITATION = 'General Note 3(c)(i)';
 const column2CountryCodes: ReadonlySet<string> = new Set(column2Countries.map(([code]) => code));
 
-/** Normalize only complete conventional identifiers; never remove arbitrary punctuation. */
+/** Normalize published identifiers using their original bare and dotted syntax. */
 export function normalizeCode(
   input: string,
   allowedLengths: readonly CodeLength[] = [4, 6, 8, 10],
@@ -89,7 +98,30 @@ export function normalizeCode(
       reason: 'invalid_code',
     });
   }
-  const digits = value.replaceAll('.', '');
+  return normalizeCodeDigits(value.replaceAll('.', ''), allowedLengths);
+}
+
+/** Test whether an entire trimmed caller input is a supported HTS identifier. */
+export function isInputCode(value: string): boolean {
+  return INPUT_CODE_FORM.test(value);
+}
+
+/** Normalize a caller's code without widening published-source parsing. */
+export function normalizeInputCode(
+  input: string,
+  allowedLengths: readonly CodeLength[] = [4, 6, 8, 10],
+): NormalizedCode {
+  const value = input.trim();
+  if (!isInputCode(value)) {
+    throw validationError(CODE_INPUT.message, { reason: 'invalid_code' });
+  }
+  return normalizeCodeDigits(value.replaceAll(/[. -]/g, ''), allowedLengths);
+}
+
+function normalizeCodeDigits(
+  digits: string,
+  allowedLengths: readonly CodeLength[],
+): NormalizedCode {
   const length = digits.length;
   if (
     (length !== 4 && length !== 6 && length !== 8 && length !== 10) ||
@@ -116,7 +148,7 @@ export function normalizeCode(
 export function normalizeCodePrefix(input?: string): string | undefined {
   const value = input?.trim();
   if (!value) return undefined;
-  return /^\d{2}$/.test(value) ? value : normalizeCode(value, [4, 6, 8]).code;
+  return /^\d{2}$/.test(value) ? value : normalizeInputCode(value, [4, 6, 8]).code;
 }
 
 /** Chapters are strings in 01–99, including reserved chapters. */
@@ -142,7 +174,7 @@ export function normalizeCountryCode(input?: string): string | undefined {
 /** Preserve commodity language unless the entire search is a supported HTS identifier. */
 export function normalizeSearchQuery(input: string): string {
   const value = input.trim();
-  if (CODE_FORM.test(value)) return normalizeCode(value).code;
+  if (isInputCode(value)) return normalizeInputCode(value).code;
   return value;
 }
 
@@ -179,21 +211,45 @@ export function listProgramReferences() {
 }
 
 /**
- * Published GN3(g) abbreviations; superscript exponents are represented as Unicode superscripts.
- * Citation and source apply to every unit and are stated once in `decoder`.
+ * Cite both reviewed tables at the record level. Keep GN3 units in their original order;
+ * merge identical meanings and preserve the distinct published casing of symbols.
  */
 export function listQuantityUnits() {
+  const general = {
+    sourceEdition: decoderSourceEdition,
+    citation: 'General Note 3(g)',
+    sourceUrl: generalNote3Url,
+  };
+  const statistical = {
+    sourceEdition: statisticalNotesEdition,
+    citation: 'General Statistical Note 4(d)',
+    sourceUrl: statisticalNotesUrl(statisticalNotesEdition),
+  };
+  const items = quantityUnitNames.map<{
+    kind: 'unit';
+    symbol: string;
+    meaning: string;
+    citations: string[];
+  }>(([symbol, meaning]) => ({
+    kind: 'unit',
+    symbol,
+    meaning,
+    citations: [general.citation],
+  }));
+  for (const [symbol, meaning] of statisticalUnits) {
+    const shared = items.find((unit) => unit.symbol === symbol && unit.meaning === meaning);
+    if (shared) shared.citations.push(statistical.citation);
+    else items.push({ kind: 'unit', symbol, meaning, citations: [statistical.citation] });
+  }
   return {
     decoder: {
-      sourceEdition: decoderSourceEdition,
-      citation: 'General Note 3(g)',
-      sourceUrl: generalNote3Url,
+      ...general,
+      sources: [
+        { ...general, verifiedEditions: [...verifiedEditions] },
+        { ...statistical, verifiedEditions: [...verifiedStatisticalEditions] },
+      ],
     },
-    items: quantityUnitNames.map(([symbol, meaning]) => ({
-      kind: 'unit' as const,
-      symbol,
-      meaning,
-    })),
+    items,
   };
 }
 

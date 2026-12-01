@@ -19,12 +19,35 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { decoderSourceEdition, verifiedEditions } from '../src/services/reference/program-data.js';
+import {
+  statisticalNotesEdition,
+  statisticalNotesUrl,
+  verifiedStatisticalEditions,
+} from '../src/services/reference/statistical-units.js';
 import { releaseRecordSchema } from '../src/services/usitc/types.js';
 
 const ORIGIN = 'https://hts.usitc.gov';
 const REQUEST_GAP_MS = 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
-const PROGRAM_DATA = 'src/services/reference/program-data.ts';
+const generalNote = {
+  name: 'General Note 3',
+  edition: decoderSourceEdition,
+  editions: verifiedEditions,
+  url: generalNote3PdfUrl,
+  editionField: 'decoderSourceEdition',
+  verifiedField: 'verifiedEditions',
+  file: 'src/services/reference/program-data.ts',
+};
+/** Maintainer provenance tracked independently of the country and SPI decoder. */
+export const statisticalNote = {
+  name: 'General Statistical Notes',
+  edition: statisticalNotesEdition,
+  editions: verifiedStatisticalEditions,
+  url: statisticalNotesUrl,
+  editionField: 'statisticalNotesEdition',
+  verifiedField: 'verifiedStatisticalEditions',
+  file: 'src/services/reference/statistical-units.ts',
+};
 /** pdftotext opens every page with this line; editions differ only in the revision number. */
 const RUNNING_HEADER =
   /^Harmonized Tariff Schedule of the United States(?: Revision \d+)? \(\d{4}\)$/;
@@ -103,17 +126,21 @@ export function diffLines(reviewed: readonly string[], target: readonly string[]
 }
 
 /** PDF bytes of a 200 response; another status or a body without the `%PDF-` signature fails. */
-export async function readPdf(response: Response, edition: string): Promise<Uint8Array> {
+export async function readPdf(
+  response: Response,
+  edition: string,
+  name = generalNote.name,
+): Promise<Uint8Array> {
   if (response.status !== 200) {
     await response.body?.cancel();
     throw new VerificationError(
-      `USITC returned HTTP ${response.status} for General Note 3 in ${edition}.`,
+      `USITC returned HTTP ${response.status} for ${name} in ${edition}.`,
     );
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-')
     throw new VerificationError(
-      `USITC returned ${response.headers.get('content-type') ?? 'an untyped body'} instead of a PDF for General Note 3 in ${edition}.`,
+      `USITC returned ${response.headers.get('content-type') ?? 'an untyped body'} instead of a PDF for ${name} in ${edition}.`,
     );
   return bytes;
 }
@@ -144,9 +171,10 @@ export async function extractWithPdftotext(pdf: Uint8Array): Promise<string> {
  * Compare General Note 3 in `target` (default: the live current edition) with the reviewed
  * edition. Both downloads are validated before either extraction runs.
  */
-export async function verifyGeneralNote3(
+export async function verifyNote(
   target: string | undefined,
   dependencies: VerifyDependencies,
+  note = generalNote,
 ): Promise<VerifyResult> {
   const get = (url: string) =>
     dependencies.fetch(url, {
@@ -163,24 +191,18 @@ export async function verifyGeneralNote3(
     edition = releaseRecordSchema.parse(await response.json()).name;
     await dependencies.wait(REQUEST_GAP_MS);
   }
-  const reviewedPdf = await readPdf(
-    await get(generalNote3PdfUrl(decoderSourceEdition)),
-    decoderSourceEdition,
-  );
+  const reviewedPdf = await readPdf(await get(note.url(note.edition)), note.edition, note.name);
   await dependencies.wait(REQUEST_GAP_MS);
-  const targetPdf = await readPdf(await get(generalNote3PdfUrl(edition)), edition);
-  const reviewed = stripRunningHeaders(
-    await dependencies.extract(reviewedPdf),
-    decoderSourceEdition,
-  );
+  const targetPdf = await readPdf(await get(note.url(edition)), edition, note.name);
+  const reviewed = stripRunningHeaders(await dependencies.extract(reviewedPdf), note.edition);
   const current = stripRunningHeaders(await dependencies.extract(targetPdf), edition);
   const diff = diffLines(reviewed, current);
   if (diff.length > 0)
     return {
       exitCode: 1,
       lines: [
-        `General Note 3 in ${edition} differs from the reviewed ${decoderSourceEdition} text; review it before adding the edition to verifiedEditions.`,
-        `--- ${decoderSourceEdition}`,
+        `${note.name} in ${edition} differs from the reviewed ${note.edition} text; review it before adding the edition to ${note.verifiedField}.`,
+        `--- ${note.edition}`,
         `+++ ${edition}`,
         ...diff,
       ],
@@ -188,10 +210,10 @@ export async function verifyGeneralNote3(
   return {
     exitCode: 0,
     lines: [
-      `General Note 3 in ${edition} matches the reviewed ${decoderSourceEdition} text (${current.length} body lines compared).`,
-      edition === decoderSourceEdition || verifiedEditions.includes(edition)
-        ? `'${edition}' is already covered by decoderSourceEdition or verifiedEditions in ${PROGRAM_DATA}.`
-        : `Add to verifiedEditions in ${PROGRAM_DATA}: '${edition}'`,
+      `${note.name} in ${edition} matches the reviewed ${note.edition} text (${current.length} body lines compared).`,
+      edition === note.edition || note.editions.includes(edition)
+        ? `'${edition}' is already covered by ${note.editionField} or ${note.verifiedField} in ${note.file}.`
+        : `Add to ${note.verifiedField} in ${note.file}: '${edition}'`,
     ],
   };
 }
@@ -204,9 +226,10 @@ export async function verifyGeneralNote3(
 export async function main(
   target: string | undefined,
   dependencies: VerifyDependencies,
+  note = generalNote,
 ): Promise<void> {
   try {
-    const result = await verifyGeneralNote3(target, dependencies);
+    const result = await verifyNote(target, dependencies, note);
     for (const line of result.lines) console.log(line);
     process.exitCode = result.exitCode;
   } catch (error) {

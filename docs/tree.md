@@ -1,6 +1,6 @@
 # usitc-tariffs-mcp-server - Directory Structure
 
-Generated on: 2026-11-16 01:50:37
+Generated on: 2026-12-01 17:02:21
 
 ```text
 usitc-tariffs-mcp-server/
@@ -136,7 +136,8 @@ usitc-tariffs-mcp-server/
 │   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── tree.ts
-│   └── verify-general-note-3.ts
+│   ├── verify-general-note-3.ts
+│   └── verify-statistical-notes.ts
 ├── skills/
 │   └── usitc-tariffs-guide/
 │       └── SKILL.md
@@ -160,15 +161,20 @@ usitc-tariffs-mcp-server/
 │   ├── services/
 │   │   ├── chapter99/
 │   │   │   ├── additional-duties-service.ts
-│   │   │   └── chapter99-index.ts
+│   │   │   ├── chapter99-index.ts
+│   │   │   └── chapter99-passages.ts
 │   │   ├── reference/
 │   │   │   ├── chapter-data.ts
 │   │   │   ├── iso-countries.ts
 │   │   │   ├── program-data.ts
-│   │   │   └── reference-service.ts
+│   │   │   ├── reference-service.ts
+│   │   │   └── statistical-units.ts
 │   │   ├── tariffs/
+│   │   │   ├── chapter-note-document.ts
+│   │   │   ├── chapter-notes-service.ts
 │   │   │   ├── heading-tree.ts
 │   │   │   ├── pagination.ts
+│   │   │   ├── rank-search-rows.ts
 │   │   │   └── tariff-service.ts
 │   │   └── usitc/
 │   │       ├── types.ts
@@ -187,6 +193,7 @@ usitc-tariffs-mcp-server/
 │   │   └── tools/
 │   │       └── definitions/
 │   │           ├── base-tools.test.ts
+│   │           ├── browse-chapter-notes.tool.test.ts
 │   │           └── check-additional-duties.tool.test.ts
 │   ├── prompts/
 │   ├── resources/
@@ -208,7 +215,8 @@ usitc-tariffs-mcp-server/
 │   ├── skills/
 │   │   └── published-skills.test.ts
 │   ├── smoke/
-│   └── tools/
+│   ├── tools/
+│   └── index.test.ts
 ├── .dockerignore
 ├── .env.example
 ├── .gitattributes

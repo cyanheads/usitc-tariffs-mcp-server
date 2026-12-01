@@ -6,6 +6,7 @@ import type { Context } from '@cyanheads/mcp-ts-core';
 import { conflict, validationError } from '@cyanheads/mcp-ts-core/errors';
 import {
   assessCountry,
+  isInputCode,
   listChapterReferences,
   listIdentifierReferences,
   listProgramReferences,
@@ -30,6 +31,7 @@ import {
   shortDigest,
   validateCursor,
 } from './pagination.js';
+import { rankSearchRows } from './rank-search-rows.js';
 
 /** Published decoder topics, without unsupported historical schedule selection. */
 export type ReferenceTopic = 'identifiers' | 'spi' | 'chapters' | 'units' | 'releases';
@@ -78,11 +80,12 @@ export class TariffService {
   ): Promise<RowsSnapshot> {
     if (cursor) {
       const snapshot = await this.source.getRowsSnapshot(cursor.snapshotId, ctx);
-      validateCursor(cursor, {
-        edition: snapshot.release.name,
-        digest: snapshot.digest,
-        snapshotId: snapshot.snapshotId,
-      });
+      if (kind !== 'search')
+        validateCursor(cursor, {
+          edition: snapshot.release.name,
+          digest: snapshot.digest,
+          snapshotId: snapshot.snapshotId,
+        });
       return snapshot;
     }
     const result =
@@ -95,10 +98,9 @@ export class TariffService {
   }
 
   /**
-   * Flat matches preserve upstream order and never claim resolved blank rates. A canonical
-   * `codePrefix` keeps rows whose published number starts with its digits, filtering the complete
-   * cached match set before paging; unnumbered rows drop out. Rows carry no `nodeId`: no node
-   * lookup resolves a search-body ID.
+   * Filter the complete snapshot before ranking and paging. Keyword searches rank by visible
+   * description words; identifier searches keep source order. Flat rows have unresolved rates
+   * and omit their unusable snapshot node IDs.
    */
   async search(
     query: string,
@@ -109,18 +111,23 @@ export class TariffService {
   ) {
     const snapshot = await this.rows('search', query, cursor, ctx);
     const prefixDigits = codePrefix?.replaceAll('.', '');
-    const rows = snapshot.rows
-      .filter((row) => !prefixDigits || row.htsno?.replaceAll('.', '').startsWith(prefixDigits))
-      .map(({ nodeId: _nodeId, ...row }) => ({ ...row, ratesResolved: false as const }));
+    const filtered = snapshot.rows.filter(
+      (row) => !prefixDigits || row.htsno?.replaceAll('.', '').startsWith(prefixDigits),
+    );
+    const matches = isInputCode(query) ? filtered : rankSearchRows(filtered, query);
+    // An offset can continue an older cursor only if it still selects from the same order.
+    const digest = matches.some((row, index) => row !== filtered[index])
+      ? digestValue([snapshot.digest, matches.map((row) => row.sourceOrdinal)])
+      : snapshot.digest;
     return {
-      notice: rows.length > 0 ? undefined : emptySearchNotice(codePrefix),
+      notice: matches.length > 0 ? undefined : emptySearchNotice(codePrefix),
       result: packPage({
         tool: 'usitc_search_hts',
         args: { query, ...(codePrefix && { codePrefix }), limit },
         edition: snapshot.release.name,
-        digest: snapshot.digest,
+        digest,
         snapshotId: snapshot.snapshotId,
-        items: rows,
+        items: matches,
         limit,
         cursor,
         build: (selected, page) => ({
@@ -130,7 +137,10 @@ export class TariffService {
           query,
           ...(codePrefix && { codePrefix }),
           context: 'flat_search_matches' as const,
-          rows: selected,
+          rows: selected.map(({ nodeId: _nodeId, ...row }) => ({
+            ...row,
+            ratesResolved: false as const,
+          })),
           page,
         }),
       }),
@@ -257,13 +267,16 @@ export class TariffService {
         countryCode,
         snapshot.release.name,
       ),
-      chapter99Pointers: {
-        countKnown: false as const,
-        followUp: {
-          tool: 'usitc_check_additional_duties' as const,
-          arguments: { code: normalized.code, ...(countryCode && { countryCode }) },
-        },
-      },
+      ...(row &&
+        normalized.chapter !== '99' && {
+          chapter99Pointers: {
+            countKnown: false as const,
+            followUp: {
+              tool: 'usitc_check_additional_duties' as const,
+              arguments: { code: normalized.code, ...(countryCode && { countryCode }) },
+            },
+          },
+        }),
       ...(guidance && { guidance }),
     };
   }

@@ -35,25 +35,26 @@ The U.S. Harmonized Tariff Schedule from the [USITC](https://hts.usitc.gov/). Se
 
 | Tool | Description |
 |:---|:---|
-| `usitc_search_hts` | Search descriptions and code prefixes as flat published matches |
+| `usitc_search_hts` | Find flat published matches for commodity text or HTS identifiers |
 | `usitc_get_heading` | Inspect classification ancestry, descendants, and inherited-rate sources |
-| `usitc_browse_chapter` | Browse chapter headings with rate-line and statistical-line counts |
+| `usitc_browse_chapter` | Browse chapter headings and counts, or read published section and chapter notes |
 | `usitc_lookup_duty_rate` | Retrieve every published base duty column for an exact rate or statistical line |
-| `usitc_check_additional_duties` | Research Chapter 99 candidates, evidence, and complete supporting passages |
+| `usitc_check_additional_duties` | Research Chapter 99 evidence by base commodity or read passages indexed for a Chapter 99 heading |
 | `usitc_list_reference` | Decode identifiers, program symbols, chapters, units, and edition metadata |
 
 ## Capability reference
 
 ### `usitc_search_hts` <sub>tool</sub>
 
-- Required `query`: commodity text or a code prefix. Optional `codePrefix` (chapter `61`, or `6109`, `6109.10`, `6109.10.00`) keeps only matches under that code before counting and paging. `limit` defaults to 25, with at most 100 items per page; follow `page.nextCursor` with the same arguments.
+- Supply commodity text or a 4-, 6-, 8-, or 10-digit HTS identifier as `query`. Identifiers accept bare digits or consistent dots, hyphens, or single spaces at the conventional boundaries. The dotted compact suffix form `8507.60.0030` also works. Short numbers and decimals such as `850` and `3.5` are keyword searches and can match tariff descriptions.
+- Optional `codePrefix` keeps only matches with a published number under a two-digit chapter or a 4-, 6-, or 8-digit code. To look up a chapter directly, use `usitc_browse_chapter`. Text matches rank by the count of distinct query words occurring as whole words in each row's description. Ties and identifier searches follow source order. `limit` defaults to 25, with at most 100 items per page. Follow `page.nextCursor` with the same arguments.
 - Returns `context: "flat_search_matches"` and rows with `ratesResolved: false`. Use heading lookup for ancestry and duty lookup for resolved base columns; no matches is a successful empty result.
 
 ---
 
 ### `usitc_get_heading` <sub>tool</sub>
 
-- Required `code`: four, six, eight, or ten digits, bare or conventionally dotted; a ten-digit code selects that statistical line and its indented descendants. Optional returned `nodeId` selects an exact node; `limit` defaults to 10, at most 100 per page.
+- Supply a four-, six-, eight-, or ten-digit `code` using the identifier formats above. A ten-digit code selects that statistical line and its indented descendants. Optional returned `nodeId` selects an exact node. `limit` defaults to 10, at most 100 per page.
 - Returns flat source-order `nodes` with `parentId`, executable `parentFollowUp`, and `resolvedRates` states of `published`, `inherited`, or `not_published`. Published columns carry only `state` and `text`; inherited columns also name their source row with `sourceFollowUp`. Unnumbered superior rows remain part of the hierarchy; published subchapter titles are preserved separately in `sections`. A missing classification returns `found: false`.
 
 ---
@@ -61,23 +62,26 @@ The U.S. Harmonized Tariff Schedule from the [USITC](https://hts.usitc.gov/). Se
 ### `usitc_browse_chapter` <sub>tool</sub>
 
 - Required `chapter`: `01`–`99`, accepting one or two digits. `limit` defaults to 25, at most 100 entries per page.
-- Returns complete `rateLineCount` and `statisticalLineCount` per published subtree, counting a unique combined row's eight-digit relationship once. Published subchapter markers group following headings. Chapters 98 and 99 retain their actual numbered entries; grouping stays absent without a verified marker, and reserved chapters can return an empty collection.
+- The default `view: "headings"` returns complete `rateLineCount` and `statisticalLineCount` per published subtree, counting a unique combined row's eight-digit relationship once. Published subchapter markers group following headings. Chapters 98 and 99 retain their actual numbered entries. Grouping requires a verified marker, and reserved chapters can return an empty collection.
+- Use `view: "notes"` for chapters 01–98. The notes view pages whole passages from the verified section and chapter documents, in that order, and gives each document's source URL and retrieval time. Follow `page.nextCursor` with the same view, chapter, and limit. Reserved chapter 77 returns an empty notes collection. For Chapter 99, use `usitc_check_additional_duties`.
 
 ---
 
 ### `usitc_lookup_duty_rate` <sub>tool</sub>
 
-- Required eight- or ten-digit `code`; optional ISO alpha-2 `countryCode`. Identifiers retain leading zeros and accept conventional dots. An absent eight-digit row resolves only through its unique published ten-digit row, preserving the source number; ambiguous suffixes remain unresolved. Ten-digit requests require their exact published number.
+- Supply an eight- or ten-digit `code` using the identifier formats above, with all leading zeros, and optionally an ISO alpha-2 `countryCode`. An absent eight-digit row resolves only through its unique published ten-digit row, preserving the source number. Ambiguous suffixes remain unresolved, and ten-digit requests require their exact published number.
 - Returns General, Special, and Column 2 cells in `row.resolvedRates` with rate-source provenance, or `found: false`. Blank statistical cells inherit only from the matching eight-digit legal ancestor; blank never means zero or `Free`.
 - `specialPrograms` preserves unmatched text and `parseCoverage`; Special-program membership remains `unknown`, and eligibility and column selection remain `not_determined`. With `countryCode`, `countryAssessment.column2Listing` reports membership in the reviewed General Note 3(b) list when the checked edition is the reviewed `2026HTSRev21` or one verified to carry identical General Note 3 text (`editionMatches: true`), and `unknown` otherwise; provenance stays on the reviewed edition. Country input does not select a rate or establish preference qualification.
+- `chapter99Pointers.followUp` appears only for a found base commodity outside Chapter 99. A miss still returns guidance and the country assessment. For a Chapter 99 heading, use its code directly with `usitc_check_additional_duties`.
 
 ---
 
 ### `usitc_check_additional_duties` <sub>tool</sub>
 
-- Required exact eight- or ten-digit base commodity `code`, excluding Chapter 99; optional `countryCode`. `view` is `candidates` (default), `evidence` (requires returned `candidateCode`), or `unmapped`. `limit` defaults to 10 (including `noteId` pages), at most 100 per page.
+- For a base commodity, supply an exact eight- or ten-digit `code` and optionally `countryCode`. Choose the default `candidates` view, `evidence` with a returned `candidateCode`, or `unmapped`. `limit` defaults to 10 (including passage fragments), at most 100 per page.
 - `coverage.status` is always `partial`; the first candidates page carries `supportedGrammar` and the coverage facts, parser limitations, including the clearance limit, are in every page's `notices`, and unresolved evidence is in the unmapped view. Candidate `legalStatus` is `not_determined`. Unknown and different-country evidence remains visible; an empty candidate list never establishes clearance.
-- Explicit “following” clauses can link directly owned numbered code lists to their governing heading, with separate passage follow-ups. Descriptive items remain qualified context. Reviewed single-country “product(s) of China” or “product(s) of Canada” scopes can label country relations; exceptions, conditions and conflicting scopes remain unknown.
+- Explicit “following” clauses can link directly owned numbered code lists to their governing heading, with separate passage follow-ups. Descriptive items remain qualified context. A co-mention is an exception only when the operative clause governs the matched code. Country labels use reviewed single-country China or Canada wording, including repeated matching scope in positive linking clauses. An opening exception that names only other Chapter 99 headings can leave country scope recognizable. Other exceptions, conditions and conflicting scopes remain unknown.
+- To start from a Chapter 99 heading, pass its eight-digit `code` without country or candidate selectors. The default `passages` view lists exact mentions and both ends of parsed links in source order. Roles and list counts describe the source passages. Read the complete text before interpreting it.
 - Follow returned `nextCall` and evidence `followUp` objects. For passages, supply `noteId` and optional `noteCursor` with the original code/country selectors, omitting `view`, `candidateCode`, and collection `cursor`; concatenate all `notesPage.fragments` across pages and inspect governing context.
 
 ---
@@ -85,7 +89,7 @@ The U.S. Harmonized Tariff Schedule from the [USITC](https://hts.usitc.gov/). Se
 ### `usitc_list_reference` <sub>tool</sub>
 
 - Required `topic`: `identifiers`, `spi`, `chapters`, `units`, or `releases`. `limit` defaults to 25, at most 100 entries per page.
-- `spi` and `units` pages state edition, citation, and source once in `decoder`. SPI country membership remains unknown; release records describe published editions without enabling historical tariff lookup.
+- `spi` pages give edition-pinned General Note 3 provenance in `decoder`. SPI country membership remains unknown. For `units`, use the exact whole symbol. For example, `W kg` measures tungsten content and `V kg` measures vanadium content. Each unit cites General Note 3(g), General Statistical Note 4(d), or both. `decoder.sources` reports each reviewed edition and the other editions verified independently for that source. For chapter-specific units, consult the chapter statistical notes. Release records describe published editions without enabling historical tariff lookup.
 
 ## Features
 
@@ -94,7 +98,7 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 USITC-specific:
 
 - Keyless access to the HTS application's undocumented interfaces, with paced requests and bounded retries.
-- Published descriptions, rate strings, units, sparse fields, and footnotes preserved alongside legal ancestry.
+- Published descriptions, rate strings, units, and footnotes preserved alongside legal ancestry. Unmapped row metadata omits top-level null entries. The separate upstream `addiitionalDuties` field is omitted when null.
 - Edition-pinned Special Program Indicator decoding and partial Chapter 99 evidence research.
 - No conclusive classification, preference qualification, duty stacking, combined-duty calculation, or current-enforceability determination. Confirm legal applicability against legal notes and current CBP/Federal Register guidance.
 
@@ -145,9 +149,14 @@ No API key is required. For Docker or a source build, see [Running the server](#
 | `MCP_SESSION_MODE` | HTTP session mode: `stateless`, `stateful`, or `auto`. | `stateless` |
 | `MCP_AUTH_MODE` | Authentication: `none`, `jwt`, or `oauth`. | `none` |
 | `MCP_LOG_LEVEL` | Log level (`debug`, `info`, `warning`, `error`, etc.). | `info` |
-| `LOGS_DIR` | Directory for log files (Node.js only). | `<app-root>/logs` |
+| `LOGS_DIR` | Directory for log files (Node.js only). Relative paths resolve against the server package directory. | `<app-root>/logs` |
 | `STORAGE_PROVIDER_TYPE` | Storage backend: `in-memory`, `filesystem`, `supabase`, `cloudflare-kv/r2/d1`. Tariff snapshots stay in process regardless. | `in-memory` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | Share tool-call counts, failure categories, and latency buckets daily and at shutdown. | `false` |
+| `MCP_USAGE_REPORTING_ENDPOINT` | Override the usage report receiver. | `https://telemetry.cyanheads.com/v1/reports` |
+| `DO_NOT_TRACK` | Set to `1` to disable usage reports. | Unset |
+
+Usage reports omit tool arguments, outputs, and error messages.
 
 No server-specific environment variables are required. See [`.env.example`](./.env.example) for common framework overrides.
 

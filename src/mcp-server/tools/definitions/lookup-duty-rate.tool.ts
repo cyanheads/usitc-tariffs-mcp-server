@@ -7,8 +7,8 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import {
   CODE_INPUT,
   COUNTRY_INPUT,
-  normalizeCode,
   normalizeCountryCode,
+  normalizeInputCode,
 } from '../../../services/reference/reference-service.js';
 import { TariffService } from '../../../services/tariffs/tariff-service.js';
 import { getUsitcService } from '../../../services/usitc/usitc-service.js';
@@ -24,13 +24,15 @@ import {
 export const lookupDutyRateTool = tool('usitc_lookup_duty_rate', {
   title: 'Look up published base duty columns',
   description:
-    'Retrieve an eight-digit rate line or exact ten-digit statistical number with all published General, Special and Column 2 cells. An explicit eight-digit row takes precedence; an absent one resolves only through a unique ten-digit source row, retaining its identity. Multiple suffixes stay unresolved. Blank statistical cells inherit only from the matching eight-digit legal ancestor. With countryCode, report edition-matched General Note 3(b) listing; Special-program membership stays unknown. Neither comparison establishes qualification or selects a column. Follow usitc_check_additional_duties for partial Chapter 99 research.',
+    'Retrieve an eight-digit rate line or exact ten-digit statistical number with all published General, Special and Column 2 cells. An explicit eight-digit row takes precedence; an absent one resolves only through a unique ten-digit source row, retaining its identity. Multiple suffixes stay unresolved. Blank statistical cells inherit only from the matching eight-digit legal ancestor. With countryCode, report edition-matched General Note 3(b) listing; Special-program membership stays unknown. Neither comparison establishes qualification or selects a column. Follow usitc_check_additional_duties for partial Chapter 99 research. For chapter or section note references in chapters 01–98, use usitc_browse_chapter with view notes.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     code: z
       .string()
       .regex(CODE_INPUT.pattern, CODE_INPUT.message)
-      .describe('Exact eight- or ten-digit HTS identifier, bare or conventionally dotted.'),
+      .describe(
+        'Exact eight- or ten-digit HTS identifier, bare or separated consistently by dots, hyphens or spaces at the standard boundaries.',
+      ),
     countryCode: z
       .string()
       .regex(COUNTRY_INPUT.pattern, COUNTRY_INPUT.message)
@@ -75,7 +77,8 @@ export const lookupDutyRateTool = tool('usitc_lookup_duty_rate', {
           })
           .describe('Partial Chapter 99 investigation follow-up.'),
       })
-      .describe('Research pointer with no fabricated candidate count.'),
+      .optional()
+      .describe('Research pointer for a found base commodity outside Chapter 99.'),
     guidance: z.string().optional().describe('Exact research follow-up for a successful miss.'),
   }),
   errors: [
@@ -109,7 +112,7 @@ export const lookupDutyRateTool = tool('usitc_lookup_duty_rate', {
     },
   ],
   async handler(input, ctx) {
-    const code = normalizeCode(input.code, [8, 10]).code;
+    const code = normalizeInputCode(input.code, [8, 10]).code;
     const countryCode = normalizeCountryCode(input.countryCode);
     return await new TariffService(getUsitcService()).duty(code, countryCode, ctx);
   },

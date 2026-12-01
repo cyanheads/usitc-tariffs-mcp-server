@@ -52,6 +52,11 @@ const referenceItemSchema = z
         kind: z.literal('unit').describe('Published quantity-unit abbreviation.'),
         symbol: z.string().describe('Exact abbreviation, preserving exponents.'),
         meaning: z.string().describe('Published unit meaning.'),
+        citations: z
+          .array(z.string())
+          .describe(
+            'Published tables defining this whole symbol; match citations to decoder.sources.',
+          ),
       })
       .describe(
         'One edition-pinned published quantity unit; the page decoder carries its provenance.',
@@ -87,8 +92,27 @@ const referenceItemSchema = z
 const decoderSchema = z
   .object({
     sourceEdition: z.string().describe('Verification edition of this decoder table.'),
-    citation: z.string().describe('Official General Note citation for every record.'),
-    sourceUrl: z.string().describe('Edition-pinned official source.'),
+    citation: z
+      .string()
+      .describe('Official General Note 3 citation; units also identify every source in sources.'),
+    sourceUrl: z.string().describe('Edition-pinned General Note 3 PDF.'),
+    sources: z
+      .array(
+        z
+          .object({
+            citation: z.string().describe('Published note defining the cited symbols.'),
+            sourceEdition: z.string().describe('Reviewed edition of this note.'),
+            sourceUrl: z.string().describe('Official PDF for the reviewed edition.'),
+            verifiedEditions: z
+              .array(z.string())
+              .describe(
+                'Other editions checked against that note; equivalence is unknown for unlisted editions.',
+              ),
+          })
+          .describe('One independently verified source for quantity symbols.'),
+      )
+      .optional()
+      .describe('Sources cited by whole-symbol unit records.'),
     conditionality: z
       .string()
       .optional()

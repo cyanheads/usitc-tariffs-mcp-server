@@ -16,6 +16,7 @@ import {
   normalizeCode,
   normalizeCodePrefix,
   normalizeCountryCode,
+  normalizeInputCode,
   QUERY_INPUT,
 } from '@/services/reference/reference-service.js';
 
@@ -23,7 +24,7 @@ const fields = {
   code: {
     input: CODE_INPUT,
     message:
-      'Write the code as 4, 6, 8 or 10 digits, bare or dotted at the conventional HTS boundaries: 8507, 8507.60, 8507.60.00, 8507.60.00.30 or 8507.60.0030.',
+      'Write the code as 4, 6, 8 or 10 digits, bare or separated consistently by dots, hyphens or single spaces: 8507, 8507.60, 8507-60-00 or 8507 60 00 30. The dotted compact suffix 8507.60.0030 is also accepted.',
     accepted: [
       '8507',
       ' 8507 ',
@@ -34,16 +35,37 @@ const fields = {
       '8507600030',
       '8507.60.00.30',
       '8507.60.0030',
+      '8507-60',
+      '8507-60-00',
+      '8507-60-00-30',
+      '8507 60',
+      '8507 60 00',
+      '8507 60 00 30',
       '\t8507.60\n',
     ],
-    rejected: ['8507 60', '8507-60', '85.07', '', '850', '8507.6', '８５０７', '8507.60.00.30.10'],
+    rejected: [
+      '8507-60.00',
+      '8507.60 00',
+      '8507--60',
+      '8507  60',
+      '85-07',
+      '8507-6',
+      '8507-60-00-30-10',
+      '8507-60-0030',
+      '85.07',
+      '',
+      '850',
+      '8507.6',
+      '８５０７',
+      '8507.60.00.30.10',
+    ],
   },
   candidateCode: {
     input: CANDIDATE_CODE_INPUT,
     message:
-      'Use a returned Chapter 99 candidate number, bare or dotted (99038803 or 9903.88.03), or omit candidateCode.',
-    accepted: ['', '   ', ' 99038803 ', '9903.88.03', '9903.88.0300'],
-    rejected: ['9903-88-03', '9903 88 03', '99'],
+      'Use a returned Chapter 99 candidate number, bare or separated consistently by dots, hyphens or single spaces (99038803, 9903.88.03, 9903-88-03 or 9903 88 03), or omit candidateCode.',
+    accepted: ['', '   ', ' 99038803 ', '9903.88.03', '9903.88.0300', '9903-88-03', '9903 88 03'],
+    rejected: ['9903-88.03', '9903 88  03', '99'],
   },
   countryCode: {
     input: COUNTRY_INPUT,
@@ -67,7 +89,7 @@ const fields = {
   codePrefix: {
     input: CODE_PREFIX_INPUT,
     message:
-      'Use a two-digit chapter or a four-, six- or eight-digit code, bare or dotted (61, 6109, 6109.10 or 6109.10.00), or omit codePrefix.',
+      'Use a two-digit chapter or a four-, six- or eight-digit code, bare or separated consistently by dots, hyphens or single spaces (61, 6109, 6109.10, 6109-10-00 or 6109 10), or omit codePrefix.',
     accepted: [
       '61',
       ' 61 ',
@@ -76,6 +98,10 @@ const fields = {
       '6109.10',
       '61091000',
       '6109.10.00',
+      '6109-10',
+      '6109 10',
+      '6109-10-00',
+      '6109 10 00',
       '',
       '   ',
       '\t6109\n',
@@ -84,8 +110,10 @@ const fields = {
       '6',
       '6109.10.00.04',
       '6109100004',
+      '6109-10-00-04',
+      '6109 10 00 04',
       '61-09',
-      '6109 10',
+      '6109 10-00',
       '61.09',
       '6109.1',
       '610',
@@ -148,7 +176,7 @@ describe('identifier input patterns', () => {
     expect(disagreements).toEqual([]);
   });
 
-  it('code and candidateCode accept exactly the syntax normalizeCode accepts', () => {
+  it('code and candidateCode accept exactly the syntax normalizeInputCode accepts', () => {
     const corpus = padded([
       ...fields.code.accepted,
       ...fields.code.rejected,
@@ -161,11 +189,18 @@ describe('identifier input patterns', () => {
       '99038803',
     ]);
     for (const value of corpus) {
-      const syntax = accepts(() => normalizeCode(value));
+      const syntax = accepts(() => normalizeInputCode(value));
       expect(CODE_INPUT.pattern.test(value), JSON.stringify(value)).toBe(syntax);
       expect(CANDIDATE_CODE_INPUT.pattern.test(value), JSON.stringify(value)).toBe(
         syntax || value.trim() === '',
       );
+    }
+  });
+
+  it('keeps the published number grammar separate from alternate caller separators', () => {
+    for (const value of ['8507-60', '8507 60']) {
+      expect(normalizeInputCode(value).code).toBe('8507.60');
+      expect(accepts(() => normalizeCode(value))).toBe(false);
     }
   });
 

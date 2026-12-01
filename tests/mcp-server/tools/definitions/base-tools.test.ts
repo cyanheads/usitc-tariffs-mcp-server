@@ -1,9 +1,10 @@
 /** @fileoverview Five public tariff contracts exercised through the real service and fake HTTP. */
 
+import { createHash } from 'node:crypto';
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TariffRecord } from '@/services/usitc/types.js';
 import { baseRows } from '../../../fixtures/tariffs/base-rows.js';
 import { drive, noticeOf, replyBytes, text } from '../../../fixtures/tool-harness.js';
@@ -271,6 +272,35 @@ describe('base tariff tool contracts', () => {
     ).toBe('battery');
   });
 
+  it('omits null source extras and the empty misspelling on both search surfaces', async () => {
+    rows = [
+      {
+        htsno: '8507',
+        indent: '0',
+        description: 'Accumulators',
+        quotaQuantity: null,
+        additionalDuties: null,
+        addiitionalDuties: null,
+        status: null,
+        grade: 0,
+        active: false,
+        label: '',
+        nested: { original: null },
+      },
+    ];
+    const reply = await drive(runToolContract(tools.search, { query: 'accumulators' }));
+    assertTwin(reply);
+    const [row] = tools.search.output.parse(reply.structuredContent).rows;
+    expect(row).toMatchObject({ quotaQuantity: null, additionalDuties: null });
+    expect(row?.sourceFields).toEqual({
+      grade: 0,
+      active: false,
+      label: '',
+      nested: { original: null },
+    });
+    expect(row).not.toHaveProperty('addiitionalDuties');
+  });
+
   it('heading pages retain full off-page parent/source follow-ups and never widen a prefix', async () => {
     const first = await drive(
       runToolContract(tools.heading, { code: '85076000', limit: 1, nodeId: '' }),
@@ -395,7 +425,21 @@ describe('base tariff tool contracts', () => {
     expect(text(missing)).not.toContain('notice:');
     expect(text(missing).match(/No exact rate line/g)).toHaveLength(1);
     expect(missing.structuredContent).not.toHaveProperty('row');
+    expect(missing.structuredContent).not.toHaveProperty('chapter99Pointers');
     expect(missing.structuredContent).not.toHaveProperty('resolvedRates');
+  });
+
+  it('returns a Chapter 99 rate and country assessment without a base commodity pointer', async () => {
+    rows = [{ htsno: '9903.88.03', indent: '0', description: 'Products of China', general: '25%' }];
+    const reply = await drive(runToolContract(tools.duty, { code: '99038803', countryCode: 'CN' }));
+    assertTwin(reply);
+    expect(reply.structuredContent).toMatchObject({
+      found: true,
+      code: '9903.88.03',
+      countryAssessment: { countryCode: 'CN' },
+      row: { resolvedRates: { general: { text: '25%' } } },
+    });
+    expect(reply.structuredContent).not.toHaveProperty('chapter99Pointers');
   });
 
   it('keeps a captured long Special cell and every program annotation in one single-line JSON fence', async () => {
@@ -507,6 +551,7 @@ describe('base tariff tool contracts', () => {
     const response = await drive(runToolContract(tools.browse, { chapter: '98' }));
     assertTwin(response);
     const result = tools.browse.output.parse(response.structuredContent);
+    assert.isDefined(result.headings);
     expect(result.headings[0]).not.toHaveProperty('subchapter');
     expect(result.notices).toContain(
       'The export provides no verified subchapter crosswalk; subchapter grouping is unavailable.',
@@ -618,17 +663,43 @@ describe('base tariff tool contracts', () => {
           }),
         );
       if (topic === 'units') {
-        expect(items).toContainEqual({ kind: 'unit', symbol: 'kg', meaning: 'kilograms' });
-        expect(items).toHaveLength(54);
-        expect(items.every((item) => Object.keys(item).join() === 'kind,symbol,meaning')).toBe(
-          true,
-        );
-        expect(decoders).toHaveLength(27);
+        expect(items).toContainEqual({
+          kind: 'unit',
+          symbol: 'kg',
+          meaning: 'kilograms',
+          citations: ['General Note 3(g)'],
+        });
+        expect(items).toContainEqual({
+          kind: 'unit',
+          symbol: 'W kg',
+          meaning: 'Tungsten content in kilograms',
+          citations: ['General Statistical Note 4(d)'],
+        });
+        expect(items).toHaveLength(94);
+        expect(
+          items.every((item) => Object.keys(item).join() === 'kind,symbol,meaning,citations'),
+        ).toBe(true);
+        expect(decoders).toHaveLength(47);
         for (const decoder of decoders)
           expect(decoder).toEqual({
             sourceEdition: '2026HTSRev21',
             citation: 'General Note 3(g)',
             sourceUrl: generalNote3,
+            sources: [
+              {
+                citation: 'General Note 3(g)',
+                sourceEdition: '2026HTSRev21',
+                sourceUrl: generalNote3,
+                verifiedEditions: ['2026HTSRev22', '2026HTSRev23'],
+              },
+              {
+                citation: 'General Statistical Note 4(d)',
+                sourceEdition: '2026HTSRev21',
+                sourceUrl:
+                  'https://hts.usitc.gov/reststop/file?release=2026HTSRev21&filename=General%20Statistical%20Notes',
+                verifiedEditions: ['2026HTSRev22', '2026HTSRev23'],
+              },
+            ],
           });
       }
       if (topic === 'releases')
@@ -746,6 +817,7 @@ describe('base tariff tool contracts', () => {
         cursor = result.page.nextCursor;
       } else {
         const result = tools.browse.output.parse(response.structuredContent);
+        assert.isDefined(result.headings);
         expect(result.notices).toContain(
           'The export provides no verified subchapter crosswalk; subchapter grouping is unavailable.',
         );
@@ -1250,11 +1322,30 @@ describe('base tariff tool contracts', () => {
   });
 
   const codeMessage =
-    'Write the code as 4, 6, 8 or 10 digits, bare or dotted at the conventional HTS boundaries: 8507, 8507.60, 8507.60.00, 8507.60.00.30 or 8507.60.0030.';
+    'Write the code as 4, 6, 8 or 10 digits, bare or separated consistently by dots, hyphens or single spaces: 8507, 8507.60, 8507-60-00 or 8507 60 00 30. The dotted compact suffix 8507.60.0030 is also accepted.';
+  it.each(['8507-60-00-10', '8507 60 00 10', '8507.60.0010'])(
+    'uses the canonical code on heading and duty calls with %s',
+    async (code) => {
+      const heading = await drive(runToolContract(tools.heading, { code }));
+      assertTwin(heading);
+      expect(heading.structuredContent).toMatchObject({
+        code: '8507.60.00.10',
+        found: true,
+        nodes: [{ htsno: '8507.60.00.10' }],
+      });
+      const duty = await drive(runToolContract(tools.duty, { code }));
+      assertTwin(duty);
+      expect(duty.structuredContent).toMatchObject({
+        code: '8507.60.00.10',
+        found: true,
+        row: { htsno: '8507.60.00.10' },
+      });
+    },
+  );
   it.each([
     {
-      name: 'heading code "8507 60"',
-      call: () => runToolContract(tools.heading, { code: '8507 60' }),
+      name: 'heading code "8507 60.00"',
+      call: () => runToolContract(tools.heading, { code: '8507 60.00' }),
       hint: `code: ${codeMessage}`,
     },
     {
@@ -1263,8 +1354,8 @@ describe('base tariff tool contracts', () => {
       hint: `code: ${codeMessage}`,
     },
     {
-      name: 'duty code "8507-60"',
-      call: () => runToolContract(tools.duty, { code: '8507-60' }),
+      name: 'duty code "8507-60-0030"',
+      call: () => runToolContract(tools.duty, { code: '8507-60-0030' }),
       hint: `code: ${codeMessage}`,
     },
     {
@@ -1290,7 +1381,7 @@ describe('base tariff tool contracts', () => {
     {
       name: 'search codePrefix "6"',
       call: () => runToolContract(tools.search, { query: 'cotton', codePrefix: '6' }),
-      hint: 'codePrefix: Use a two-digit chapter or a four-, six- or eight-digit code, bare or dotted (61, 6109, 6109.10 or 6109.10.00), or omit codePrefix.',
+      hint: 'codePrefix: Use a two-digit chapter or a four-, six- or eight-digit code, bare or separated consistently by dots, hyphens or single spaces (61, 6109, 6109.10, 6109-10-00 or 6109 10), or omit codePrefix.',
     },
   ])(
     'rejects $name at the schema with the pattern message on both surfaces',
@@ -1303,7 +1394,7 @@ describe('base tariff tool contracts', () => {
   it('advertises every identifier format as a pattern and query without minLength', () => {
     const property = (definition: (typeof tools)[keyof typeof tools], name: string) =>
       z.toJSONSchema(definition.input).properties?.[name];
-    const code = String.raw`^\s*(?:\d{4}(?:\d{2}){0,3}|\d{4}\.\d{2}(?:\.\d{2}){0,2}|\d{4}\.\d{2}\.\d{4})\s*$`;
+    const code = String.raw`^\s*(?:\d{4}(?:\d{2}){0,3}|\d{4}\.\d{2}(?:\.\d{2}){0,2}|\d{4}\.\d{2}\.\d{4}|\d{4}(?:-\d{2}){1,3}|\d{4}(?: \d{2}){1,3})\s*$`;
     expect(property(tools.heading, 'code')).toMatchObject({ type: 'string', pattern: code });
     expect(property(tools.duty, 'code')).toMatchObject({ type: 'string', pattern: code });
     expect(property(tools.duty, 'countryCode')).toMatchObject({
@@ -1321,7 +1412,7 @@ describe('base tariff tool contracts', () => {
     expect(property(tools.search, 'query')).not.toHaveProperty('minLength');
     expect(property(tools.search, 'codePrefix')).toMatchObject({
       type: 'string',
-      pattern: String.raw`^\s*(?:(?:\d{2}|\d{4}(?:\d{2}){0,2}|\d{4}\.\d{2}(?:\.\d{2})?)\s*)?$`,
+      pattern: String.raw`^\s*(?:(?:\d{2}|\d{4}(?:\d{2}){0,2}|\d{4}(?:\.\d{2}){1,2}|\d{4}(?:-\d{2}){1,2}|\d{4}(?: \d{2}){1,2})\s*)?$`,
     });
   });
 
@@ -1340,6 +1431,122 @@ describe('base tariff tool contracts', () => {
   const htsnos = (result: CallToolResult) =>
     tools.search.output.parse(result.structuredContent).rows.map((row) => row.htsno);
 
+  it('ranks visible whole words once and keeps ties in source order across pages', async () => {
+    rows = [
+      { htsno: '8507.10.00', indent: '1', description: '<il title="portable">Other</il>' },
+      { htsno: '8507.20.00', indent: '1', description: 'Portable adapters' },
+      { htsno: '8507.30.00', indent: '1', description: 'Data processing' },
+      { htsno: '8471.30.01.00', indent: '1', description: 'Portable data processing' },
+      { htsno: '8507.40.00', indent: '1', description: 'Portable <il>DATA</il> processing' },
+      { htsno: '8507.50.00', indent: '1', description: 'Nonportable equipment' },
+      { htsno: '8507.60.00', indent: '1', description: 'Portable data-processing' },
+      { htsno: '8507.80.00', indent: '1', description: '&#80;ortable data' },
+    ];
+    const args = { query: 'portable portable data processing', codePrefix: '85', limit: 2 };
+    const ordinals: number[] = [];
+    let cursor: string | undefined;
+    for (let index = 0; index < 4; index++) {
+      const response = await drive(runToolContract(tools.search, { ...args, cursor }));
+      assertTwin(response);
+      const result = tools.search.output.parse(response.structuredContent);
+      expect(result.page.total).toBe(7);
+      ordinals.push(...result.rows.map((row) => row.sourceOrdinal));
+      cursor = result.page.nextCursor;
+    }
+    expect(ordinals).toEqual([4, 6, 2, 7, 1, 0, 5]);
+    expect(cursor).toBeUndefined();
+    expect(requests.filter((url) => url.pathname.endsWith('search'))).toHaveLength(1);
+  });
+
+  it('keeps identifier search in source order across equivalent query and prefix spellings', async () => {
+    rows = [
+      { htsno: '8507.60.00', indent: '1', description: 'Lithium-ion batteries' },
+      { htsno: '8507.60.00.10', indent: '2', description: 'Of a kind described under 8507.60' },
+      { htsno: '9902.16.20', indent: '1', description: 'Rechargeable batteries under 8507.60' },
+    ];
+    const first = await drive(
+      runToolContract(tools.search, { query: '8507-60', codePrefix: '8507 60', limit: 1 }),
+    );
+    assertTwin(first);
+    const result = tools.search.output.parse(first.structuredContent);
+    expect(result).toMatchObject({
+      query: '8507.60',
+      codePrefix: '8507.60',
+      rows: [{ sourceOrdinal: 0, htsno: '8507.60.00' }],
+      page: { total: 2, nextCursor: expect.any(String) },
+    });
+    const next = await drive(
+      runToolContract(tools.search, {
+        query: '8507 60',
+        codePrefix: '8507.60',
+        limit: 1,
+        cursor: result.page.nextCursor,
+      }),
+    );
+    assertTwin(next);
+    expect(htsnos(next)).toEqual(['8507.60.00.10']);
+    const all = await drive(runToolContract(tools.search, { query: '8507.60' }));
+    assertTwin(all);
+    expect(htsnos(all)).toEqual(['8507.60.00', '8507.60.00.10', '9902.16.20']);
+    expect(
+      requests.filter((url) => url.pathname.endsWith('search')).map((url) => url.search),
+    ).toEqual(['?keyword=8507.60']);
+  });
+
+  it('continues pre-ranking offsets only for collections that retained their order', async () => {
+    rows = [
+      { htsno: '8507.10.00', indent: '1', description: 'Other' },
+      { htsno: '8507.20.00', indent: '1', description: 'Portable data processing' },
+      { htsno: '8507.30.00', indent: '1', description: 'Data processing' },
+    ];
+    const oldDigest = createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
+    for (const [query, expectedFirst, expectedSecond, reordered] of [
+      ['portable data', '8507.20.00', '8507.30.00', true],
+      ['unmatched words', '8507.10.00', '8507.20.00', false],
+      ['8507', '8507.10.00', '8507.20.00', false],
+    ] as const) {
+      const args = { query, limit: 1 };
+      const first = await drive(runToolContract(tools.search, args));
+      expect(htsnos(first)).toEqual([expectedFirst]);
+      const { nextCursor } = tools.search.output.parse(first.structuredContent).page;
+      assert(nextCursor);
+      const cursor = Buffer.from(
+        JSON.stringify({
+          ...JSON.parse(Buffer.from(nextCursor, 'base64url').toString()),
+          digest: oldDigest,
+        }),
+      ).toString('base64url');
+      const oldPage = await drive(runToolContract(tools.search, { ...args, cursor }));
+      if (reordered) {
+        expect(oldPage.structuredContent).toMatchObject({
+          error: { data: { reason: 'cursor_expired' } },
+        });
+        const next = await drive(runToolContract(tools.search, { ...args, cursor: nextCursor }));
+        expect(htsnos(next)).toEqual([expectedSecond]);
+      } else {
+        expect(htsnos(oldPage)).toEqual([expectedSecond]);
+      }
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      const expired = await drive(runToolContract(tools.search, { ...args, cursor: nextCursor }));
+      expect(expired.structuredContent).toMatchObject({
+        error: { data: { reason: 'cursor_expired' } },
+      });
+    }
+  });
+
+  it.each(['850', '3.5', '8507-60.00'])('forwards %s as a keyword', async (query) => {
+    rows = [
+      { htsno: '6207.99.90.10', indent: '1', description: 'Apparel' },
+      { htsno: '8481.30.10.10', indent: '1', description: `Matches ${query}` },
+    ];
+    const response = await drive(runToolContract(tools.search, { query }));
+    assertTwin(response);
+    expect(htsnos(response)).toEqual(['8481.30.10.10', '6207.99.90.10']);
+    expect(
+      requests.find((url) => url.pathname.endsWith('search'))?.searchParams.get('keyword'),
+    ).toBe(query);
+  });
+
   it('codePrefix filters the cached match set before counting and echoes the canonical prefix', async () => {
     rows = prefixRows();
     const all = await drive(runToolContract(tools.search, { query: 'cotton t-shirts' }));
@@ -1351,9 +1558,10 @@ describe('base tariff tool contracts', () => {
       [
         ' 61 ',
         '61',
-        ['6105.10.00', '6109', '6109.10.00', '6109.10.00.04', '6109.90.10', '6110.20.20'],
+        ['6105.10.00', '6109', '6109.10.00', '6110.20.20', '6109.10.00.04', '6109.90.10'],
       ],
       ['61091000', '6109.10.00', ['6109.10.00', '6109.10.00.04']],
+      ['6109-10', '6109.10', ['6109.10.00', '6109.10.00.04']],
     ] as const) {
       const response = await drive(
         runToolContract(tools.search, { query: 'cotton t-shirts', codePrefix }),
@@ -1390,7 +1598,7 @@ describe('base tariff tool contracts', () => {
         }),
       );
       assertTwin(next);
-      expect(htsnos(next)).toEqual([undefined, '6109.90.10', '6110.20.20', '6205.20.20']);
+      expect(htsnos(next)).toEqual(['6110.20.20', '2501.00.00.00', '6109.10.00.04', '6109.90.10']);
     }
   });
 
@@ -1413,7 +1621,7 @@ describe('base tariff tool contracts', () => {
       }),
     );
     assertTwin(next);
-    expect(htsnos(next)).toEqual(['6109.90.10', '6110.20.20']);
+    expect(htsnos(next)).toEqual(['6109.10.00.04', '6109.90.10']);
     expect(tools.search.output.parse(next.structuredContent).page).toEqual({
       total: 6,
       returned: 2,
@@ -1458,7 +1666,17 @@ describe('base tariff tool contracts', () => {
     assertTwin(all);
     expect(all.structuredContent).toMatchObject({ page: { total: 9, returned: 9 }, totalCount: 9 });
     expect(text(all)).toContain('totalCount: 9');
-    expect(htsnos(all)).toEqual(prefixRows().map((row) => row.htsno));
+    expect(htsnos(all)).toEqual([
+      '6105.10.00',
+      '6109',
+      '6205.20.20',
+      '6109.10.00',
+      undefined,
+      '6110.20.20',
+      '2501.00.00.00',
+      '6109.10.00.04',
+      '6109.90.10',
+    ]);
     const searches = requests.filter((url) => url.pathname.endsWith('search'));
     expect(searches.map((url) => url.search)).toEqual(['?keyword=cotton+t-shirts']);
   });

@@ -7,7 +7,11 @@ import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { additionalDutiesOutputSchema } from '@/mcp-server/tools/additional-duties-schemas.js';
 import type { TariffRecord } from '@/services/usitc/types.js';
-import { chapterNote } from '../../../fixtures/chapter99/official-structure.js';
+import {
+  chapterNote,
+  note31,
+  note31Following,
+} from '../../../fixtures/chapter99/official-structure.js';
 import { drive, json, noticeOf, replyBytes, text } from '../../../fixtures/tool-harness.js';
 
 type Output = z.infer<typeof additionalDutiesOutputSchema>;
@@ -80,7 +84,7 @@ const LIMITATIONS = [
   'Only exact 8/10-digit mentions and bounded positive same-note list links are indexed.',
   'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
   'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
-  'Country scope recognizes only reviewed single positive product(s)-of-China or Canada clauses; other or qualified wording remains unknown.',
+  'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
   'Published status words do not establish current enforceability.',
   CLEARANCE_LIMITATION,
 ];
@@ -194,6 +198,127 @@ afterEach(async () => {
 });
 
 describe('additional-duty source contract', () => {
+  it('pages a Chapter 99 heading in source order, including linked children without literal mentions', async () => {
+    html = note31Following;
+    const first = success(await call({ code: '9903.91.06', limit: 2 }));
+    expectSlim(first);
+    expect(first).toMatchObject({
+      code: '9903.91.06',
+      found: true,
+      view: 'passages',
+      page: { total: 6, returned: 2, effectiveLimit: 2 },
+    });
+    expect(first.passages).toMatchObject([
+      { roles: ['governing'], locatorStatus: 'recognized' },
+      { roles: ['product_list'], listCodeCount: 1, locatorStatus: 'ambiguous' },
+    ]);
+    const second = success(await call(first.nextCall!.arguments));
+    const third = success(await call(second.nextCall!.arguments));
+    expect(third.nextCall).toBeUndefined();
+    const passages = [...first.passages!, ...second.passages!, ...third.passages!];
+    expect(new Set(passages.map((passage) => passage.noteId)).size).toBe(6);
+    const last = success(await call({ code: '9903.91.06', noteId: passages[5]!.noteId }));
+    expectSlim(last, { notes: true });
+    expect(last.notesPage!.fragments.map((fragment) => fragment.text).join('')).toContain(
+      '8507.60.00',
+    );
+    expect(requests.filter((url) => url.pathname.endsWith('getChapterNotes'))).toHaveLength(1);
+    expect(
+      requests
+        .filter((url) => url.pathname.endsWith('exportList'))
+        .map((url) => url.searchParams.get('from')),
+    ).toEqual(['9900']);
+    failure(await call({ code: '9903.91.07', noteId: passages[5]!.noteId }), 'note_not_found');
+    failure(await call({ ...first.nextCall!.arguments, code: '9903.91.07' }), 'invalid_cursor');
+    const cursor = JSON.parse(Buffer.from(first.page.nextCursor!, 'base64url').toString());
+    cursor.offset = 7;
+    failure(
+      await call({
+        ...first.nextCall!.arguments,
+        cursor: Buffer.from(JSON.stringify(cursor)).toString('base64url'),
+      }),
+      'invalid_cursor',
+    );
+  });
+
+  it('deduplicates both linked roles for a self-governing list passage', async () => {
+    html = note31;
+    const result = success(await call({ code: '9903.91.01', view: 'passages' }));
+    expect(result.passages).toMatchObject([
+      {
+        noteLocator: expect.stringContaining('31(b)'),
+        roles: ['governing', 'product_list'],
+        listCodeCount: 2,
+      },
+    ]);
+  });
+
+  it('retains qualified list children and binds heading note cursors to their source and note', async () => {
+    const long = 'Published qualification 🐎. '.repeat(220);
+    html = chapterNote(
+      1,
+      `<ul><li value="(a)">(a) Heading 9903.91.07 applies to products that are described in the following 10-digit statistical reporting numbers:<ul><li value="(1)">(1) Respirators described in 6307.90.9842 or 6307.90.9844. ${long}</li></ul></li></ul>`,
+    );
+    const index = success(await call({ code: '9903 91 07' }));
+    const [governor, child] = index.passages!;
+    expect(child).toMatchObject({
+      roles: ['product_list'],
+      listCodeCount: 0,
+      locatorStatus: 'ambiguous',
+    });
+    const selected = success(await call({ code: index.code, noteId: child!.noteId, limit: 1 }));
+    const continuation = selected.notesPage!.nextCall!.arguments;
+    const fragments = [...selected.notesPage!.fragments];
+    let next: typeof continuation | undefined = continuation;
+    while (next) {
+      const page = success(await call(next));
+      fragments.push(...page.notesPage!.fragments);
+      next = page.notesPage!.nextCall?.arguments;
+    }
+    expect(fragments.map(({ fragmentIndex }) => fragmentIndex)).toEqual([0, 1, 2, 3]);
+    expect(fragments.map(({ text: fragment }) => fragment).join('')).toBe(
+      `\n(1) Respirators described in 6307.90.9842 or 6307.90.9844. ${long}\n\n\n\n\n\n`,
+    );
+    failure(await call({ ...continuation, noteId: governor!.noteId }), 'invalid_cursor');
+    failure(await call({ ...continuation, code: '9903.91.06' }), 'invalid_cursor');
+    edition = 'edition-B';
+    await vi.advanceTimersByTimeAsync(60_000);
+    failure(await call(continuation), 'cursor_expired', JsonRpcErrorCode.Conflict);
+  });
+
+  it('clamps a heading collection and returns every plain mention across continuation pages', async () => {
+    const mentions = Array.from(
+      { length: 101 },
+      (_, index) => `<li>Reference ${index + 1} to 9903.91.06.</li>`,
+    ).join('');
+    html = chapterNote(1, `<ul>${mentions}</ul>`);
+    const response = await call({ code: '9903.91.06', limit: 500 });
+    const first = success(response);
+    expect(first.page).toMatchObject({ total: 101, returned: 100, effectiveLimit: 100 });
+    expect(noticeOf(response)).toBe(clamp(500));
+    const last = success(await call(first.nextCall!.arguments));
+    expect(last.page).toEqual({ total: 101, returned: 1, effectiveLimit: 100 });
+    const rows = [...first.passages!, ...last.passages!];
+    expect(new Set(rows.map(({ noteId }) => noteId)).size).toBe(101);
+    expect(
+      rows.every(({ roles, listCodeCount }) => roles === undefined && listCodeCount === undefined),
+    ).toBe(true);
+  });
+
+  it('returns a partial empty heading result with the page cap notice', async () => {
+    const response = await call({ code: '9903.91.06', limit: 500 });
+    const result = success(response);
+    expectSlim(result);
+    expect(result).toMatchObject({
+      found: false,
+      view: 'passages',
+      passages: [],
+      page: { total: 0, returned: 0, effectiveLimit: 100 },
+    });
+    expect(noticeOf(response)).toContain('Coverage is partial');
+    expect(noticeOf(response)).toContain(clamp(500));
+  });
+
   it('uses the verified combined 7208 rate line for eight-digit list evidence on both public surfaces', async () => {
     rows = [
       {
@@ -243,6 +368,53 @@ describe('additional-duty source contract', () => {
       'unknown',
     );
   });
+  it.each([
+    ['CN', 'named', 1, 0],
+    ['VN', 'different_country', 0, 1],
+    [undefined, 'not_requested', 0, 0],
+  ])(
+    'recognizes a Section 301 scope for %s while preserving inclusion evidence',
+    async (countryCode, relation, namedCount, differentCountryCount) => {
+      rows.forEach((row) => {
+        delete row.footnotes;
+      });
+      rates = [
+        {
+          htsno: '9903.88.03',
+          indent: '0',
+          description:
+            'Except as provided in headings 9903.88.13, 9903.88.18, or 9903.88.69, articles the product of China, as provided for in U.S. note 20(e).',
+        },
+      ];
+      html = chapterNote(
+        1,
+        '<ul><li value="(a)">(a) The products of China that are subject to an additional 25 percent ad valorem rate of duty under heading 9903.88.03 are products of China that are classified in the subheadings enumerated in U.S. note 1(b) to subchapter III. Later exceptions apply to particular goods.</li><li value="(b)">(b) <table><tr><td>0101.21.00</td></tr></table></li></ul>',
+      );
+      const result = success(await call({ countryCode }));
+      expect(result.candidates).toHaveLength(1);
+      expect(result.candidates![0]).toMatchObject({
+        code: '9903.88.03',
+        countryRelation: relation,
+        legalStatus: 'not_determined',
+      });
+      expect(result.countryFilter).toMatchObject({
+        namedCount,
+        differentCountryCount,
+        unknownCount: 0,
+      });
+      const evidence = success(await call(result.candidates![0]!.evidenceFollowUp.arguments));
+      expect(evidence.evidence).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'explicit_list_link',
+            relation: 'inclusion_candidate',
+            role: 'product_list',
+            countryRelation: relation,
+          }),
+        ]),
+      );
+    },
+  );
   it.each([
     ['Parts of passenger vehicles and light trucks of the United Kingdom.', 'GB'],
     [
@@ -523,7 +695,7 @@ describe('additional-duty source contract', () => {
     ]);
     expect(first.coverage).toMatchObject({
       status: 'partial',
-      parserVersion: 'chapter99-2',
+      parserVersion: 'chapter99-3',
       totalNoteBlocks: 8,
       parsedListBlocks: 1,
       unresolvedReferenceBlocks: 2,
@@ -717,7 +889,10 @@ describe('additional-duty source contract', () => {
   });
 
   it.each([
-    [{ code: '9903.88.01' }, 'invalid_code'],
+    [{ code: '9903.88.01.00' }, 'invalid_code'],
+    [{ code: '9903.88.01', countryCode: 'CN' }, 'invalid_selector'],
+    [{ code: '9903.88.01', view: 'evidence', candidateCode: '9903.88.01' }, 'invalid_selector'],
+    [{ code: '0101.21.00', view: 'passages' }, 'invalid_selector'],
     [{ code: '0101' }, 'invalid_code'],
     [{ countryCode: 'ZZ' }, 'invalid_country'],
     [{ view: 'evidence' }, 'invalid_selector'],
@@ -740,7 +915,7 @@ describe('additional-duty source contract', () => {
   });
 
   it('advertises code, candidateCode and countryCode formats as schema patterns', () => {
-    const code = String.raw`\d{4}(?:\d{2}){0,3}|\d{4}\.\d{2}(?:\.\d{2}){0,2}|\d{4}\.\d{2}\.\d{4}`;
+    const code = String.raw`\d{4}(?:\d{2}){0,3}|\d{4}\.\d{2}(?:\.\d{2}){0,2}|\d{4}\.\d{2}\.\d{4}|\d{4}(?:-\d{2}){1,3}|\d{4}(?: \d{2}){1,3}`;
     expect(z.toJSONSchema(tool.input).properties).toMatchObject({
       code: { type: 'string', pattern: String.raw`^\s*(?:${code})\s*$` },
       candidateCode: { type: 'string', pattern: String.raw`^\s*(?:(?:${code})\s*)?$` },
@@ -749,15 +924,15 @@ describe('additional-duty source contract', () => {
   });
 
   const codeMessage =
-    'Write the code as 4, 6, 8 or 10 digits, bare or dotted at the conventional HTS boundaries: 8507, 8507.60, 8507.60.00, 8507.60.00.30 or 8507.60.0030.';
+    'Write the code as 4, 6, 8 or 10 digits, bare or separated consistently by dots, hyphens or single spaces: 8507, 8507.60, 8507-60-00 or 8507 60 00 30. The dotted compact suffix 8507.60.0030 is also accepted.';
   const countryMessage =
     'Use a two-letter ISO 3166-1 alpha-2 country code such as CN or DE, or omit countryCode.';
   it.each([
-    [{ code: '0101-21-00-10' }, `code: ${codeMessage}`],
+    [{ code: '0101-21.00-10' }, `code: ${codeMessage}`],
     [{ code: '' }, `code: ${codeMessage}`],
     [
-      { view: 'evidence', candidateCode: '9903-88-03' },
-      'candidateCode: Use a returned Chapter 99 candidate number, bare or dotted (99038803 or 9903.88.03), or omit candidateCode.',
+      { view: 'evidence', candidateCode: '9903-88.03' },
+      'candidateCode: Use a returned Chapter 99 candidate number, bare or separated consistently by dots, hyphens or single spaces (99038803, 9903.88.03, 9903-88-03 or 9903 88 03), or omit candidateCode.',
     ],
     [{ countryCode: 'China' }, `countryCode: ${countryMessage}`],
     [{ countryCode: 'ıt' }, `countryCode: ${countryMessage}`],
@@ -777,6 +952,26 @@ describe('additional-duty source contract', () => {
       expect(requests).toEqual([]);
     },
   );
+
+  it('normalizes separated commodity and candidate codes before cursor binding', async () => {
+    const first = success(
+      await call({
+        code: '0101-21-00-10',
+        view: 'evidence',
+        candidateCode: '9903 88 01',
+        limit: 1,
+      }),
+    );
+    expect(first).toMatchObject({ code: '0101.21.00.10', candidateCode: '9903.88.01' });
+    const next = success(
+      await call({
+        ...first.nextCall!.arguments,
+        code: '0101 21 00 10',
+        candidateCode: '9903-88-01',
+      }),
+    );
+    expect(next.evidence![0]).not.toEqual(first.evidence![0]);
+  });
 
   it('accepts padded codes, blank optional selectors and padded candidate and country codes', async () => {
     const padded = success(await call({ code: '\t0101.21.00.10\n', countryCode: ' cn ' }));

@@ -101,6 +101,17 @@ describe('HTS identifiers and countries', () => {
     expect(normalizeSearchQuery(' 0101210010 ')).toBe('0101.21.00.10');
     expect(normalizeSearchQuery(' lithium-ion 8507 batteries ')).toBe('lithium-ion 8507 batteries');
     expect(normalizeSearchQuery('8507.6')).toBe('8507.6');
+    expect(normalizeSearchQuery('850')).toBe('850');
+    expect(normalizeSearchQuery('3.5')).toBe('3.5');
+    expect(normalizeSearchQuery('8507-60.00')).toBe('8507-60.00');
+  });
+  it.each([
+    [' 0101-21 ', '0101.21'],
+    ['0101 21 00', '0101.21.00'],
+    ['0101-21-00-10', '0101.21.00.10'],
+    ['0101 21 00 10', '0101.21.00.10'],
+  ])('normalizes caller query %s as %s', (input, code) => {
+    expect(normalizeSearchQuery(input)).toBe(code);
   });
   it.each([
     [undefined, undefined],
@@ -112,6 +123,8 @@ describe('HTS identifiers and countries', () => {
     ['610910', '6109.10'],
     ['6109.10', '6109.10'],
     ['61091000', '6109.10.00'],
+    ['6109-10', '6109.10'],
+    ['6109 10 00', '6109.10.00'],
     ['\t6109.10.00\n', '6109.10.00'],
   ])('normalizes code prefix %j to %j', (input, prefix) => {
     expect(normalizeCodePrefix(input)).toBe(prefix);
@@ -213,8 +226,8 @@ describe('reviewed reference facts', () => {
   });
   it('retains published GN3 units and distinguishes code precision semantics', () => {
     const { decoder, items: units } = listQuantityUnits();
-    expect(units).toHaveLength(54);
-    expect(decoder).toEqual({
+    expect(units).toHaveLength(94);
+    expect(decoder).toMatchObject({
       sourceEdition: '2026HTSRev21',
       citation: 'General Note 3(g)',
       sourceUrl:
@@ -222,13 +235,34 @@ describe('reviewed reference facts', () => {
     });
     expect(units).toEqual(
       expect.arrayContaining([
-        { kind: 'unit', symbol: 'kg', meaning: 'kilograms' },
+        { kind: 'unit', symbol: 'kg', meaning: 'kilograms', citations: ['General Note 3(g)'] },
+        {
+          kind: 'unit',
+          symbol: 'W kg',
+          meaning: 'Tungsten content in kilograms',
+          citations: ['General Statistical Note 4(d)'],
+        },
+        {
+          kind: 'unit',
+          symbol: 'V kg',
+          meaning: 'Vanadium content in kilograms',
+          citations: ['General Statistical Note 4(d)'],
+        },
+        {
+          kind: 'unit',
+          symbol: 'ode',
+          meaning: 'ozone depletion equivalent',
+          citations: ['General Note 3(g)', 'General Statistical Note 4(d)'],
+        },
+        expect.objectContaining({ symbol: '1000 m³', meaning: 'Thousand cubic meters' }),
+        expect.objectContaining({ symbol: 'MBq' }),
+        expect.objectContaining({ symbol: 'Mbq' }),
         expect.objectContaining({ symbol: 'm²', meaning: 'square meters' }),
         expect.objectContaining({ symbol: 'C', meaning: 'Celcius' }),
         expect.objectContaining({ symbol: '¢', meaning: 'cents' }),
       ]),
     );
-    expect(units.every((unit) => Object.keys(unit).join() === 'kind,symbol,meaning')).toBe(true);
+    expect(new Set(units.map((unit) => unit.symbol)).size).toBe(94);
     expect(listIdentifierReferences().map(({ name, digits }) => [name, digits])).toEqual([
       ['heading', 4],
       ['subheading', 6],

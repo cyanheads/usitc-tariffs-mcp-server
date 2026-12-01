@@ -91,8 +91,8 @@ export interface RowsSnapshot {
   snapshotId: string;
   source: Source;
 }
-/** Decoded HTML is transient input to the Chapter 99 parser, never a cached body. */
-export interface Chapter99Source {
+/** Decoded HTML is transient parser input, never a cached body. */
+export interface NotesDocumentSource {
   charset: string;
   digest: string;
   html: string;

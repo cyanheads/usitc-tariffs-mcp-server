@@ -1,10 +1,11 @@
 /**
- * @fileoverview Complete-chapter heading discovery with source-derived descendant counts.
+ * @fileoverview Published chapter headings and section and chapter notes.
  * @module mcp-server/tools/definitions/browse-chapter.tool
  */
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { CHAPTER_INPUT, normalizeChapter } from '../../../services/reference/reference-service.js';
+import { browseChapterNotes } from '../../../services/tariffs/chapter-notes-service.js';
 import { pageNotice, readCursor } from '../../../services/tariffs/pagination.js';
 import { TariffService } from '../../../services/tariffs/tariff-service.js';
 import { getUsitcService } from '../../../services/usitc/usitc-service.js';
@@ -13,15 +14,19 @@ import { listEnrichment, metadataShape, pageSchema, paginationInputShape } from 
 
 /** Counts are computed from the complete chapter, including its final statistical suffix. */
 export const browseChapterTool = tool('usitc_browse_chapter', {
-  title: 'Browse published HTS chapter headings',
+  title: 'Browse published HTS chapter headings or notes',
   description:
-    'Browse numbered headings with complete distinct eight-digit rate-line relationships and independent ten-digit statistical counts. A unique combined ten-digit source row can establish an absent eight-digit relationship. Published subchapter titles group following headings when present. Chapters 98 and 99 expose actual published entries without synthetic four-digit headings; grouping is unavailable without sourced markers. Reserved chapters can return a successful empty collection.',
+    'Browse numbered headings with complete distinct eight-digit rate-line relationships and independent ten-digit statistical counts. A unique combined ten-digit source row can establish an absent eight-digit relationship. Published subchapter titles group following headings when present. Chapters 98 and 99 expose actual published entries without synthetic four-digit headings; grouping is unavailable without sourced markers. Use the notes view for published section and chapter notes in chapters 01–98. Reserved chapters can return a successful empty collection.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     chapter: z
       .string()
       .regex(CHAPTER_INPUT.pattern, CHAPTER_INPUT.message)
       .describe('Chapter 01–99, accepting one or two digits.'),
+    view: z
+      .enum(['headings', 'notes'])
+      .default('headings')
+      .describe('Headings and descendant counts, or complete published note passages.'),
     ...paginationInputShape(25),
   }),
   output: z.object({
@@ -50,8 +55,49 @@ export const browseChapterTool = tool('usitc_browse_chapter', {
           })
           .describe('One numbered entry with complete descendant counts.'),
       )
-      .describe('Source-order numbered entries.'),
-    page: pageSchema.describe('Complete heading collection and continuation.'),
+      .optional()
+      .describe('Headings view only. Source-order numbered entries.'),
+    view: z.literal('notes').optional().describe('Present on notes responses.'),
+    documents: z
+      .array(
+        z
+          .object({
+            document: z.enum(['section', 'chapter']).describe('Published document kind.'),
+            title: z.string().describe('Verified document title.'),
+            sourceUrl: z.string().describe('Exact USITC notes document URL.'),
+            retrievedAt: z.string().describe('UTC time when the notes document was retrieved.'),
+          })
+          .describe('Verified source for the associated passages.'),
+      )
+      .optional()
+      .describe(
+        'Notes view only. Sources in order, including verified documents with no passages.',
+      ),
+    notes: z
+      .array(
+        z
+          .object({
+            document: z
+              .enum(['section', 'chapter'])
+              .describe('Kind of source listed in documents.'),
+            group: z
+              .string()
+              .optional()
+              .describe('Complete published note group label when present.'),
+            subchapter: z
+              .string()
+              .optional()
+              .describe('Published subchapter identifier when present.'),
+            noteNumber: z.string().optional().describe('Published note number when present.'),
+            text: z
+              .string()
+              .describe('Complete passage text with its nested subdivisions and tables.'),
+          })
+          .describe('Complete note passage and its published locator.'),
+      )
+      .optional()
+      .describe('Notes view only. Whole passages in source order.'),
+    page: pageSchema.describe('Complete collection and continuation for the requested view.'),
   }),
   enrichment: listEnrichment,
   enrichmentTrailer,
@@ -66,7 +112,7 @@ export const browseChapterTool = tool('usitc_browse_chapter', {
     {
       reason: 'invalid_cursor',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'Cursor tool or chapter arguments differ.',
+      when: 'Cursor tool, chapter, view or limit differs, or the offset is outside the collection.',
       recovery: 'Repeat usitc_browse_chapter without cursor for the desired chapter.',
       thrownBy: 'service',
     },
@@ -74,7 +120,22 @@ export const browseChapterTool = tool('usitc_browse_chapter', {
       reason: 'cursor_expired',
       code: JsonRpcErrorCode.Conflict,
       when: 'Original chapter snapshot or edition is unavailable.',
-      recovery: 'Repeat usitc_browse_chapter without cursor to obtain current headings.',
+      recovery: 'Repeat usitc_browse_chapter without cursor to obtain the current collection.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'chapter99_notes_route',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The notes view was requested for Chapter 99.',
+      recovery:
+        'Call usitc_check_additional_duties with an eight-digit Chapter 99 heading or a base commodity code, then follow a returned noteId.',
+    },
+    {
+      reason: 'notes_structure_changed',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'A notes document has an unexpected identity, charset or HTML structure.',
+      recovery: 'Consult the official USITC Harmonized Tariff Schedule for the relevant document.',
+      retryable: false,
       thrownBy: 'service',
     },
     {
@@ -94,16 +155,18 @@ export const browseChapterTool = tool('usitc_browse_chapter', {
   ],
   async handler(input, ctx) {
     const chapter = normalizeChapter(input.chapter);
-    const cursor = readCursor(input.cursor, 'usitc_browse_chapter', {
-      chapter,
-      limit: input.limit,
-    });
-    const { result, notice } = await new TariffService(getUsitcService()).browse(
-      chapter,
-      input.limit,
-      cursor,
-      ctx,
-    );
+    if (input.view === 'notes' && chapter === '99')
+      throw ctx.fail(
+        'chapter99_notes_route',
+        'Chapter 99 notes are served through additional-duty evidence.',
+      );
+    const args = { chapter, limit: input.limit, ...(input.view === 'notes' && { view: 'notes' }) };
+    const cursor = readCursor(input.cursor, 'usitc_browse_chapter', args);
+    const source = getUsitcService();
+    const { result, notice } =
+      input.view === 'notes'
+        ? await browseChapterNotes(source, chapter, input.limit, cursor, ctx)
+        : await new TariffService(source).browse(chapter, input.limit, cursor, ctx);
     ctx.enrich.total(result.page.total);
     const message = pageNotice(notice, input.limit);
     if (message) ctx.enrich.notice(message);

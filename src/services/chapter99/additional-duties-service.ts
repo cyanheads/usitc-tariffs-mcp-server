@@ -4,7 +4,11 @@
  */
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { conflict, validationError } from '@cyanheads/mcp-ts-core/errors';
-import { normalizeCode, normalizeCountryCode } from '../reference/reference-service.js';
+import {
+  normalizeCode,
+  normalizeCountryCode,
+  normalizeInputCode,
+} from '../reference/reference-service.js';
 import {
   buildHeadingTree,
   DUTY_NODE_MISS_GUIDANCE,
@@ -12,18 +16,25 @@ import {
   type NodeFollowUp,
   resolveDutyNode,
 } from '../tariffs/heading-tree.js';
-import { digestValue, PAGE_CAP, packPage, readCursor, shortDigest } from '../tariffs/pagination.js';
+import {
+  digestValue,
+  PAGE_CAP,
+  type PageCursor,
+  packPage,
+  readCursor,
+  shortDigest,
+} from '../tariffs/pagination.js';
 import type { Source, TariffRow } from '../usitc/types.js';
-import type { UsitcService } from '../usitc/usitc-service.js';
+import type { UsitcEditionSession, UsitcService } from '../usitc/usitc-service.js';
 import {
   buildChapter99Index,
   type Chapter99Evidence,
   type Chapter99Index,
   CLEARANCE_LIMITATION,
   findChapter99Evidence,
-  getChapter99Fragments,
   productCountry,
 } from './chapter99-index.js';
+import { pageChapter99Note, selectHeadingPassages } from './chapter99-passages.js';
 
 const TOOL = 'usitc_check_additional_duties';
 const TTL_MS = 15 * 60_000;
@@ -45,10 +56,12 @@ const UNMAPPED_NOTICE =
   'Matching Chapter 99 passages could not be linked safely to a heading. Call usitc_check_additional_duties with a returned noteId to inspect the full supporting passages.';
 const MISS_LIMITATION =
   'No notes search was performed because this exact base number does not exist.';
+const NO_HEADING_PASSAGES =
+  'No indexed Chapter 99 passages were found for this heading. Coverage is partial; this does not establish that the heading or its supporting notes are absent.';
 const TEXT_RULE =
   'Decode the declared charset using the Web Encoding Standard; decode HTML entities; emit each text node once in document order, with line breaks at block and table-row boundaries and tabs between cells.';
 
-/** One selected collection, or one source passage; limit and view arrive schema-validated with defaults. */
+/** One selected collection or source passage, with a schema-validated page limit. */
 export interface AdditionalDutyInput {
   candidateCode?: string | undefined;
   code: string;
@@ -57,13 +70,19 @@ export interface AdditionalDutyInput {
   limit: number;
   noteCursor?: string | undefined;
   noteId?: string | undefined;
-  view: 'candidates' | 'evidence' | 'unmapped';
+  view?: 'candidates' | 'evidence' | 'unmapped' | 'passages' | undefined;
 }
-type Arguments = {
+type BaseArguments = {
   code: string;
   countryCode?: string;
   view: 'candidates' | 'evidence' | 'unmapped';
   candidateCode?: string;
+  noteId?: string;
+  limit: number;
+};
+type HeadingArguments = {
+  code: string;
+  view: 'passages';
   noteId?: string;
   limit: number;
 };
@@ -121,18 +140,37 @@ function ancestorsOf(row: HeadingNode, nodes: readonly HeadingNode[]): HeadingNo
   return ancestors;
 }
 
-function normalize(input: AdditionalDutyInput): Arguments {
-  const code = normalizeCode(input.code, [8, 10]);
-  if (code.chapter === '99')
-    throw validationError('Use an eight- or ten-digit base commodity number outside Chapter 99.', {
-      reason: 'invalid_code',
-    });
-  const countryCode = normalizeCountryCode(input.countryCode);
-  const { limit, view } = input;
-  const candidateCode = input.candidateCode?.trim()
-    ? normalizeCode(input.candidateCode, [8]).code
-    : undefined;
+function normalize(input: AdditionalDutyInput): BaseArguments | HeadingArguments {
+  const code = normalizeInputCode(input.code, [8, 10]);
+  const { limit } = input;
   const noteId = input.noteId?.trim() || undefined;
+  if (code.chapter === '99') {
+    if (code.digits.length !== 8)
+      throw validationError('Use an eight-digit Chapter 99 heading for passage research.', {
+        reason: 'invalid_code',
+      });
+    if (
+      (input.view && input.view !== 'passages') ||
+      input.candidateCode?.trim() ||
+      input.countryCode?.trim() ||
+      (noteId && input.cursor?.trim()) ||
+      (!noteId && input.noteCursor?.trim())
+    )
+      throw validationError(
+        'Use a Chapter 99 code with view passages and cursor, or with noteId and optional noteCursor.',
+        { reason: 'invalid_selector' },
+      );
+    return { code: code.code, view: 'passages', ...(noteId && { noteId }), limit };
+  }
+  const countryCode = normalizeCountryCode(input.countryCode);
+  const view = input.view ?? 'candidates';
+  if (view === 'passages')
+    throw validationError('View passages requires an eight-digit Chapter 99 heading.', {
+      reason: 'invalid_selector',
+    });
+  const candidateCode = input.candidateCode?.trim()
+    ? normalizeInputCode(input.candidateCode, [8]).code
+    : undefined;
   if (candidateCode && (!candidateCode.startsWith('99') || view !== 'evidence'))
     throw validationError('candidateCode must be a Chapter 99 number and requires view evidence.', {
       reason: 'invalid_selector',
@@ -173,15 +211,10 @@ export class AdditionalDutiesService {
     const args = normalize(input);
     const code = normalizeCode(args.code, [8, 10]);
     const cursor = readCursor(args.noteId ? input.noteCursor : input.cursor, TOOL, args);
+    if (args.view === 'passages') return this.checkHeading(args, code.digits, cursor, ctx);
     const assembled = await this.source.assemble(ctx, async (session) => {
       ctx.signal?.throwIfAborted();
-      if (
-        this.completed &&
-        (this.completed.expiresAt <= Date.now() ||
-          this.completed.index.release !== session.release.name)
-      )
-        this.completed = undefined;
-      const cached = this.completed;
+      const cached = this.currentIndex(session);
       if (cursor && (!cached || !cursor.snapshotId.startsWith(`${cached.snapshotId}~`)))
         throw conflict(
           'The completed Chapter 99 index expired, was evicted, or changed edition. Repeat without a cursor.',
@@ -193,29 +226,7 @@ export class AdditionalDutiesService {
       const nodes = buildHeadingTree(base.rows, code.heading);
       const row = resolveDutyNode(nodes, code.digits);
       if (!row) return { base, nodes, row, completed: undefined };
-      if (cached) return { base, nodes, row, completed: cached };
-      const rates = await session.getChapter('99');
-      const notes = await session.getChapter99Source();
-      const index = buildChapter99Index(notes.html, {
-        release: session.release.name,
-        sourceDigest: notes.digest,
-      });
-      const digest = digestValue([index.sourceDigest, rates.digest, index.coverage.parserVersion]);
-      const completed: CompletedIndex = {
-        charset: notes.charset,
-        index,
-        rates: new Map(
-          rates.rows.flatMap((rate) =>
-            rate.htsno ? [[normalizeCode(rate.htsno).digits, rate] as const] : [],
-          ),
-        ),
-        digest,
-        snapshotId: `chapter99:${shortDigest(digest)}`,
-        expiresAt: Date.now() + TTL_MS,
-        source: notes.source,
-        ratesSourceUrl: rates.source.scheduleUrl,
-        notices: [...new Set([...rates.notices, ...notes.notices])],
-      };
+      const completed = cached ?? (await this.loadIndex(session));
       return { base, nodes, row, completed };
     });
     const { base, nodes, row, completed } = assembled.data;
@@ -401,32 +412,11 @@ export class AdditionalDutiesService {
           'noteId is not supporting evidence for this commodity and country query. Repeat without noteId to obtain valid passage references.',
           { reason: 'note_not_found' },
         );
-      const fragments = getChapter99Fragments(completed.index, noteId);
-      const result = packPage({
-        ...identity,
-        items: fragments,
-        build: (selected, page) => ({
-          ...envelope,
-          normalization,
-          view: 'notes' as const,
-          page,
-          notesPage: {
-            noteId,
-            fragments: selected,
-            totalFragments: page.total,
-            returnedFragments: page.returned,
-            context:
-              'Retrieve all fragments and linked governing/qualification passages before interpreting this source.',
-            ...(page.nextCursor && {
-              nextCall: follow({
-                noteId,
-                noteCursor: page.nextCursor,
-                limit: args.limit,
-              }),
-            }),
-          },
-        }),
-      });
+      const result = {
+        ...envelope,
+        normalization,
+        ...pageChapter99Note(completed.index, noteId, identity, follow),
+      };
       return { result, notice: undefined };
     }
     if (args.view === 'evidence' && args.candidateCode) {
@@ -524,6 +514,129 @@ export class AdditionalDutiesService {
       }),
     });
     return { result, notice };
+  }
+
+  private currentIndex(session: UsitcEditionSession): CompletedIndex | undefined {
+    if (
+      this.completed &&
+      (this.completed.expiresAt <= Date.now() ||
+        this.completed.index.release !== session.release.name)
+    )
+      this.completed = undefined;
+    return this.completed;
+  }
+
+  private async loadIndex(session: UsitcEditionSession): Promise<CompletedIndex> {
+    const rateSnapshot = await session.getChapter('99');
+    const notes = await session.getChapter99Source();
+    const index = buildChapter99Index(notes.html, {
+      release: session.release.name,
+      sourceDigest: notes.digest,
+    });
+    const digest = digestValue([
+      index.sourceDigest,
+      rateSnapshot.digest,
+      index.coverage.parserVersion,
+    ]);
+    const rates = new Map<string, TariffRow>();
+    for (const rate of rateSnapshot.rows) {
+      if (rate.htsno) rates.set(normalizeCode(rate.htsno).digits, rate);
+    }
+    return {
+      charset: notes.charset,
+      index,
+      rates,
+      digest,
+      snapshotId: `chapter99:${shortDigest(digest)}`,
+      expiresAt: Date.now() + TTL_MS,
+      source: notes.source,
+      ratesSourceUrl: rateSnapshot.source.scheduleUrl,
+      notices: [...new Set([...rateSnapshot.notices, ...notes.notices])],
+    };
+  }
+
+  private async checkHeading(
+    args: HeadingArguments,
+    digits: string,
+    cursor: PageCursor | undefined,
+    ctx: Context,
+  ) {
+    const assembled = await this.source.assemble(ctx, (session) => {
+      ctx.signal?.throwIfAborted();
+      const cached = this.currentIndex(session);
+      if (cursor && cursor.snapshotId !== cached?.snapshotId)
+        throw conflict(
+          'The completed Chapter 99 index expired, was evicted, or changed edition. Repeat without a cursor.',
+          { reason: 'cursor_expired' },
+        );
+      return cached ? Promise.resolve(cached) : this.loadIndex(session);
+    });
+    const completed = assembled.data;
+    this.completed = completed;
+    const passages = selectHeadingPassages(completed.index, digits);
+    const envelope = {
+      release: assembled.release,
+      source: completed.source,
+      notices: [
+        ...new Set([
+          ...assembled.notices,
+          ...completed.notices,
+          ...completed.index.coverage.limitations,
+        ]),
+      ],
+      code: args.code,
+      found: passages.length > 0,
+      coverage: { status: 'partial' as const },
+      notComputed: NOT_COMPUTED,
+    };
+    const identity = {
+      tool: TOOL,
+      args,
+      edition: assembled.release.name,
+      digest: completed.digest,
+      snapshotId: completed.snapshotId,
+      expiresAt: completed.expiresAt,
+      limit: args.limit,
+      cursor,
+    };
+    const follow = (selector: {
+      noteId?: string;
+      noteCursor?: string;
+      cursor?: string;
+      limit: number;
+    }): FollowUp => ({
+      tool: TOOL,
+      arguments: { code: args.code, ...selector },
+    });
+    if (args.noteId) {
+      if (!passages.some(({ noteId }) => noteId === args.noteId))
+        throw validationError(
+          'noteId is not indexed for this Chapter 99 heading. Repeat without noteId to obtain valid passage references.',
+          { reason: 'note_not_found' },
+        );
+      return {
+        result: {
+          ...envelope,
+          normalization: { charset: completed.charset, textRule: TEXT_RULE },
+          ...pageChapter99Note(completed.index, args.noteId, identity, follow),
+        },
+        notice: undefined,
+      };
+    }
+    const result = packPage({
+      ...identity,
+      items: passages,
+      build: (selected, page) => ({
+        ...envelope,
+        view: 'passages' as const,
+        passages: selected,
+        page,
+        ...(page.nextCursor && {
+          nextCall: follow({ cursor: page.nextCursor, limit: args.limit }),
+        }),
+      }),
+    });
+    return { result, notice: passages.length ? undefined : NO_HEADING_PASSAGES };
   }
 
   private footnotes(

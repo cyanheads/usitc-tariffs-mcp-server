@@ -11,10 +11,12 @@ import {
   generalNote3PdfUrl,
   main,
   readPdf,
+  statisticalNote,
   stripRunningHeaders,
   VerificationError,
   type VerifyDependencies,
-  verifyGeneralNote3,
+  verifyNote as verifyGeneralNote3,
+  verifyNote,
 } from '../../scripts/verify-general-note-3.js';
 
 const pages = [
@@ -202,6 +204,27 @@ describe('download guards', () => {
 });
 
 describe('verifyGeneralNote3', () => {
+  it('verifies Statistical Notes independently through their own edition URLs and coverage', async () => {
+    const run = harness(
+      {
+        [statisticalNote.url('2026HTSRev21')]: () => pdfResponse('reviewed'),
+        [statisticalNote.url('2026HTSRev23')]: () => pdfResponse('target'),
+      },
+      {
+        '%PDF-1.7 reviewed': extraction(header(21)),
+        '%PDF-1.7 target': extraction(header(23)),
+      },
+    );
+    const result = await verifyNote('2026HTSRev23', run.dependencies, statisticalNote);
+    expect(result.exitCode).toBe(0);
+    expect(result.lines[0]).toContain('General Statistical Notes in 2026HTSRev23 matches');
+    expect(result.lines[1]).toContain('verifiedStatisticalEditions');
+    expect(run.events).toEqual([
+      'fetch https://hts.usitc.gov/reststop/file?release=2026HTSRev21&filename=General%20Statistical%20Notes',
+      'wait 1000',
+      'fetch https://hts.usitc.gov/reststop/file?release=2026HTSRev23&filename=General%20Statistical%20Notes',
+    ]);
+  });
   it('compares the live current edition, paced, and prints the entry to add on a match', async () => {
     const run = harness(
       {

@@ -111,7 +111,9 @@ export const sourceRowShape = {
     .array(z.string())
     .nullable()
     .optional()
-    .describe('Published quantity units; never inherited.'),
+    .describe(
+      'Published quantity units; never inherited. Look up each whole symbol in usitc_list_reference with topic units.',
+    ),
   footnotes: z
     .array(
       z
@@ -132,10 +134,10 @@ export const sourceRowShape = {
   addiitionalDuties: z
     .json()
     .optional()
-    .describe('Distinct misspelled source field, retained without overwriting.'),
+    .describe('Distinct misspelled source field, retained when non-null.'),
   sourceFields: z
     .record(z.string(), z.json())
-    .describe('Other non-app source fields, without inferred values.'),
+    .describe('Other non-app source fields with non-null values.'),
 };
 /** Complete normalized source row with the node identity usitc_get_heading resolves. */
 export const tariffRowShape = {

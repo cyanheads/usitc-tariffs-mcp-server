@@ -213,8 +213,49 @@ describe('bounded legal-link grammars', () => {
     ['If eligible, products of Canada.', undefined],
     ['Products of Canada other than eligible articles.', undefined],
     ['Products of China and products of Canada.', undefined],
+    ['Except as provided in heading 9903.88.13, articles the product of China.', 'CN'],
+    [
+      'Except as provided in headings 9903.88.13, 9903.88.18 or 9903.88.69, products of China.',
+      'CN',
+    ],
+    [
+      'Except as provided in headings 9903.88.13 or 8507.60.00, articles the product of China.',
+      undefined,
+    ],
+    [
+      'Except as provided in heading 9903.88.13, goods of Mexico, and articles the product of China.',
+      undefined,
+    ],
+    [
+      'Except as provided in heading 9903.88.13, articles the product of China other than certain goods.',
+      undefined,
+    ],
+    ['Except as provided in heading 9903.88.13, articles the product of Vietnam.', undefined],
   ])('recognizes only reviewed single positive country scope: %s', (text, country) =>
     expect(productCountry(text!)).toBe(country),
+  );
+  it.each(['Canada', 'Vietnam', 'China and Canada'])(
+    'keeps a mixed repeated scope unknown when the second country is %s',
+    (second) => {
+      const index = buildChapter99Index(
+        chapterNote(
+          1,
+          `<ul><li value="(a)">(a) The products of China subject to duty under heading 9903.88.03 are products of ${second} that are classified in the subheadings enumerated in U.S. note 1(b) to subchapter III.</li><li value="(b)">(b) <table><tr><td>0101.21.00</td></tr></table></li></ul>`,
+        ),
+        source,
+      );
+      expect(index.links).toEqual([
+        expect.objectContaining({ heading: '99038803', countryScopeUncertain: true }),
+      ]);
+      const result = findChapter99Evidence(index, { code: '01012100', countryCode: 'CN' });
+      expect(result.evidence).toContainEqual(
+        expect.objectContaining({
+          role: 'product_list',
+          relation: 'inclusion_candidate',
+          countryRelation: 'unknown',
+        }),
+      );
+    },
   );
   it('links note 20(b) only to the positive heading and keeps governing and exclusion context reachable', () => {
     const index = buildChapter99Index(note20, source);
@@ -332,6 +373,29 @@ describe('bounded legal-link grammars', () => {
     ).toEqual([
       { sourceCode: '99034521', relation: 'context_only', countryRelation: 'unknown' },
       { sourceCode: '99034522', relation: 'exclusion_or_exception', countryRelation: 'unknown' },
+    ]);
+  });
+  it.each([
+    [
+      'Heading 9903.94.32 covers 8507.60.0010; 8507.60.0020\n  Any automotive part, except those eligible for admission under domestic status, shall be admitted as privileged foreign status.',
+      'context_only',
+    ],
+    [
+      'Except for goods of foreign-trade zones, admission follows the stated procedure. Heading 9903.94.32 covers 8507.60.0010.',
+      'context_only',
+    ],
+    [
+      'Articles classified in 8507.60.0010 are not subject to heading 9903.94.32.',
+      'exclusion_or_exception',
+    ],
+    [
+      'As provided in heading 9903.94.32, these duties shall not apply to articles of civil aircraft eligible under U.S. note 6 and classifiable in the following provisions, regardless of whether ?Free (C)? appears in the ?Special? subcolumn:\n  8507.60.0010; 8507.60.0020.',
+      'exclusion_or_exception',
+    ],
+  ])('scopes an exception label to the matched mention in %s', (clause, relation) => {
+    const index = buildChapter99Index(chapterNote(1, clause), source);
+    expect(findChapter99Evidence(index, { code: '8507600010' }).evidence).toEqual([
+      expect.objectContaining({ kind: 'same_passage_mention', relation, sourceCode: '99039432' }),
     ]);
   });
   it.each([

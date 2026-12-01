@@ -10,7 +10,7 @@ const followUpSchema = z
     tool: z.literal('usitc_check_additional_duties').describe('Chapter 99 research tool.'),
     arguments: z
       .object({
-        code: z.string().describe('Exact base commodity code.'),
+        code: z.string().describe('Exact base commodity code or eight-digit Chapter 99 heading.'),
         countryCode: z.string().optional().describe('Normalized optional country comparison.'),
         view: z
           .enum(['evidence', 'unmapped'])
@@ -142,12 +142,14 @@ export const additionalDutiesOutputSchema = z.object({
     .describe(
       'Notes decoding and normalization provenance, on the first candidates page and noteId pages; absent when notes were not searched.',
     ),
-  code: z.string().describe('Canonical exact commodity number.'),
+  code: z.string().describe('Canonical commodity number or Chapter 99 heading.'),
   found: z
     .boolean()
-    .describe('Whether that exact base number exists; a statistical miss never falls back.'),
+    .describe(
+      'Whether the exact base number exists or the Chapter 99 heading has indexed passages.',
+    ),
   view: z
-    .enum(['candidates', 'evidence', 'unmapped', 'notes'])
+    .enum(['candidates', 'evidence', 'unmapped', 'passages', 'notes'])
     .describe('Only the selected collection is included.'),
   page: pageSchema.describe('Complete selected-collection pagination.'),
   baseLine: z
@@ -236,7 +238,7 @@ export const additionalDutiesOutputSchema = z.object({
     })
     .optional()
     .describe(
-      'Factual prioritization counts over the full candidate collection; first candidates page only.',
+      'Prioritization by reviewed positive China or Canada scope over the full candidate collection; first candidates page only.',
     ),
   collectionTotals: z
     .object({
@@ -265,6 +267,35 @@ export const additionalDutiesOutputSchema = z.object({
     .array(evidenceSchema)
     .optional()
     .describe('Selected unmatched references, including unresolved compiler notices.'),
+  passages: z
+    .array(
+      z
+        .object({
+          noteId: z
+            .string()
+            .describe(
+              'Retrieve the complete passage with the same Chapter 99 code and this noteId.',
+            ),
+          noteLocator: z.string().describe('Legal label or ambiguous document-order locator.'),
+          locatorStatus: z
+            .enum(['recognized', 'ambiguous'])
+            .describe('Whether the legal label is understood.'),
+          roles: z
+            .array(z.enum(['governing', 'product_list']))
+            .optional()
+            .describe(
+              'Roles from the parsed links for this heading. A passage may serve both roles.',
+            ),
+          listCodeCount: z
+            .number()
+            .int()
+            .optional()
+            .describe('Number of codes parsed from a linked list passage.'),
+        })
+        .describe('Indexed source passage for the selected Chapter 99 heading.'),
+    )
+    .optional()
+    .describe('Direct heading mentions and parsed link endpoints in document order.'),
   notesPage: z
     .object({
       noteId: z.string().describe('Query-bound source passage.'),
