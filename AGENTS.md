@@ -2,7 +2,7 @@
 
 **Server:** @cyanheads/usitc-tariffs-mcp-server
 **Version:** 0.2.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.22`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.25`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
 **Zod:** ^4.6.7
@@ -46,12 +46,14 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 
 Six read-only tools are registered in `src/index.ts`, and the published `skills/` tree is served as `skill://` resources; the server defines no resources or prompts of its own. See `docs/design.md` for domain decisions and `README.md` for caller contracts.
 
-- `usitc_search_hts` returns flat matches, not resolved ancestry or rates.
+- `usitc_search_hts` returns flat matches. Apply `codePrefix` before ranking commodity text by distinct visible whole words. Keep upstream order on ties and for recognized identifiers. Short numeric and decimal queries remain keywords, and no search result resolves ancestry or rates.
 - `usitc_get_heading` reconstructs the complete containing heading before selecting nodes. Unnumbered parents participate in ancestry; verified subchapter titles remain separate source metadata.
 - `usitc_lookup_duty_rate` retains all base columns; blank statistical cells inherit only from their matching eight-digit legal ancestor. An absent eight-digit row resolves only through a unique published ten-digit row, preserving source identity. GN3(b) country listing comes from the reviewed edition and applies only to it and to editions in `verifiedEditions` (checked with `scripts/verify-general-note-3.ts`); it never relabels provenance or selects a rate.
-- `usitc_check_additional_duties` is permanently partial research. Keep unknown and different-country evidence visible; empty results never establish clearance.
-- `usitc_list_reference` decodes edition-pinned symbols without asserting country membership or qualification.
-- `usitc_browse_chapter` counts complete published subtrees before pagination.
+- `usitc_check_additional_duties` is permanently partial research. Keep unknown and different-country evidence visible. Co-mentions take the exception relation only within the operative scope. Country labels cover reviewed China and Canada wording and never establish inclusion. An eight-digit Chapter 99 heading opens indexed `passages`. Bind passage retrieval to evidence authorized for the same normalized query and edition. Empty results never establish clearance.
+- `usitc_list_reference` decodes symbols without asserting program membership or qualification. Match whole unit symbols from General Note 3(g) and General Statistical Note 4(d) and keep per-source reviewed provenance. Use `scripts/verify-statistical-notes.ts` to verify statistical note editions independently of General Note 3.
+- `usitc_browse_chapter` counts complete published subtrees in its default view. The `notes` view validates the section and chapter document identities for chapters 01–98 and pages whole passages from the same edition. Chapter 99 uses the additional-duties tool.
+
+At caller ingress, canonicalize supported bare, dotted, hyphenated and space-separated HTS identifiers. Keep strict published-row and Chapter 99 passage token syntax separate. Omit top-level null values under `sourceFields` and a null `addiitionalDuties`, preserving mapped nulls and retained nested values. Duty lookup only supplies `chapter99Pointers` for a found base commodity outside Chapter 99.
 
 No server-specific environment variables or upstream credentials are required. The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title; npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
 
@@ -73,7 +75,7 @@ The search definition in `src/mcp-server/tools/definitions/search-hts.tool.ts` d
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
+**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. The framework also fills `data.retryable` from the declaration when the failure carries no value. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
 
 ```ts
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -206,7 +208,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging checks: env-var parity, MCPB exclusions, plugin manifests, and published skills (run by devcheck) |
+| `bun run lint:packaging` | Packaging checks for the package author, env-var parity, MCPB exclusions, plugin manifests, and published skills (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -286,7 +288,7 @@ import { getUsitcService } from './services/usitc/usitc-service.js';
 
 ## Checklist
 
-- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.transform()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`)
+- [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`). Input transforms are listed using their input types. Output schemas cannot use transforms.
 - [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
