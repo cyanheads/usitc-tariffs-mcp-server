@@ -1,6 +1,9 @@
 # Bunfig: Centralized configuration for Bun behavior
 # For more options, see: https://bun.com/docs/runtime/bunfig
 
+[run]
+bun = true
+
 [install]
 # Block package versions published less than 1 day ago — supply-chain guard
 # against freshly compromised releases. Existing versions in bun.lock are
