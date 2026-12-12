@@ -1,6 +1,6 @@
 # usitc-tariffs-mcp-server - Directory Structure
 
-Generated on: 2026-12-01 17:18:49
+Generated on: 2026-12-12 17:30:52
 
 ```text
 usitc-tariffs-mcp-server/
@@ -162,6 +162,7 @@ usitc-tariffs-mcp-server/
 │   ├── services/
 │   │   ├── chapter99/
 │   │   │   ├── additional-duties-service.ts
+│   │   │   ├── chapter99-context.ts
 │   │   │   ├── chapter99-index.ts
 │   │   │   └── chapter99-passages.ts
 │   │   ├── reference/

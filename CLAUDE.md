@@ -2,7 +2,7 @@
 
 **Server:** @cyanheads/usitc-tariffs-mcp-server
 **Version:** 0.3.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.25`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
 **Zod:** ^4.6.7
@@ -230,11 +230,11 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 `mcpb pack` reads `.mcpbignore`, not `.gitignore`. Keep excluded root paths anchored (`/docs/`, never `docs/`) so dependency paths remain intact. Root `skills/` ships when present. The cleaner also strips node-gyp generator output and build-only framework files; compiled native addons remain. Packaging lint checks those exclusions and built bundles.
 
-`bun run bundle` produces a `.mcpb` extension bundle for one-click install in Claude Desktop. After packing, `scripts/clean-mcpb.ts` prunes dev dependencies and strips dependency-shipped agent docs, platform-specific bindings, node-gyp generator output, and build-only package files. Compiled native addons stay; DuckDB's platform bindings are omitted and its optional peer reports an install hint when needed. MCPB serves stdio; HTTP deployments use the application directly.
+`bun run bundle` produces a `.mcpb` extension bundle for one-click install in Claude Desktop. After packing, `scripts/clean-mcpb.ts` prunes dev dependencies and strips dependency test suites, agent docs, platform-specific bindings, node-gyp generator output and build-only package files. Compiled native addons stay. DuckDB's platform bindings are omitted and its optional peer reports an install hint when needed. MCPB serves stdio. HTTP deployments use the application directly.
 
 **Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`.
 
-**README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
+**README install badges** for Claude Desktop, Codex and GitHub Copilot follow `framework-skills/polish-docs-meta/references/readme.md`, including the `encodeURIComponent` command for the Copilot configuration.
 
 ---
 
