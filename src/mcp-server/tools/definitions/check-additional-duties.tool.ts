@@ -20,7 +20,7 @@ import { listEnrichment, paginationInputShape } from '../schemas.js';
 export const checkAdditionalDutiesTool = tool('usitc_check_additional_duties', {
   title: 'Research Chapter 99 additional-duty evidence',
   description:
-    'Find Chapter 99 candidate headings and evidence for an exact eight- or ten-digit base commodity number, or locate source passages for an eight-digit Chapter 99 heading. Base views are candidates, evidence with a returned candidateCode, or unmapped. Follow noteId and noteCursor with the same code for the complete passage. Country comparisons retain unknown and different-country evidence. Coverage is partial and empty results never establish clearance. No applicability, current legal status, exclusions, stacking or combined duties are determined.',
+    'Find Chapter 99 candidates from notes, footnotes and heading descriptions for an exact eight- or ten-digit commodity, or open passages for an eight-digit Chapter 99 heading. Published headings include chapter and verified subchapter context. Base views are candidates, evidence with a returned candidateCode, or unmapped (commodity matches first, then unscoped compiler notices). Follow noteId and noteCursor with the same code for the complete passage. Country comparisons retain unknown and different-country evidence. Coverage is partial and empty results never establish clearance. No applicability, current legal status, exclusions, stacking or combined duties are determined.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     code: z

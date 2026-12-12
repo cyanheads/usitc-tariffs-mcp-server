@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { serviceUnavailable, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5';
+import { chapter99Context } from './chapter99-context.js';
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -61,7 +62,10 @@ export interface Chapter99Coverage {
 
 /** In-memory normalized source index, with no fetch or persistence side effects. */
 export interface Chapter99Index extends Chapter99Source {
+  byId: Map<string, NotePassage>;
+  context: ReturnType<typeof chapter99Context>;
   coverage: Chapter99Coverage;
+  descriptions: Map<string, string[]>;
   links: ExplicitListLink[];
   mentions: Map<string, NotePassage[]>;
   passages: NotePassage[];
@@ -88,6 +92,8 @@ export interface NoteFragment {
   text: string;
 }
 
+/** Status words in source text do not establish current enforceability. */
+export const STATUS_MENTION = /\b(?:expired|terminated|suspended)\b/i;
 const CODE = /(?<![\w.])(?:\d{4}\.\d{2}\.\d{2}(?:\.?\d{2})?|\d{10}|\d{8})(?!\w|\.[\w.])/g;
 const EXCEPTION =
   /\b(?:except|other than|excluding|exclusions?|notwithstanding|do not apply|does not apply|shall not apply|not subject to)\b/i;
@@ -113,6 +119,7 @@ const BLOCKS = new Set([
 ]);
 const GRAMMARS = [
   'exact_code_tokens',
+  'heading_description',
   'same_note_enumeration',
   'same_subdivision_table',
   'owned_following_list',
@@ -197,7 +204,13 @@ function key(passage: Pick<NotePassage, 'subchapter' | 'noteNumber' | 'subdivisi
 }
 
 /** Parse decoded source HTML. Missing chapter/note structure is an explicit failure. */
-export function buildChapter99Index(html: string, source: Chapter99Source): Chapter99Index {
+export function buildChapter99Index(
+  html: string,
+  source: Chapter99Source,
+  rates: ReadonlyMap<string, { description: string }> = new Map(),
+  signal?: AbortSignal,
+): Chapter99Index {
+  signal?.throwIfAborted();
   const document = parseFragment(html);
   const sourceId = digest(source.sourceDigest).slice(0, 12);
   const passages: NotePassage[] = [];
@@ -233,7 +246,7 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
       codeMentions: codes(text),
       listCodes: [...new Set(listCodes)].filter((code) => !code.startsWith('99')),
       compilerNotice: /compiler[’']?s?\s+note/i.test(text),
-      statusMention: /\b(?:expired|terminated|suspended)\b/i.test(text),
+      statusMention: STATUS_MENTION.test(text),
     });
     text = '';
     listCodes = [];
@@ -484,14 +497,30 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
       mentions.set(code, entries);
     }
   const linked = new Set(deduplicatedLinks.map((link) => link.listNoteId));
+  const headings = new Set<string>();
+  const descriptions = new Map<string, string[]>();
+  for (const [heading, row] of rates) {
+    signal?.throwIfAborted();
+    if (heading.length !== 8 || !heading.startsWith('99')) continue;
+    headings.add(heading);
+    for (const code of codes(row.description)) {
+      if (code.startsWith('99')) continue;
+      const entries = descriptions.get(code) ?? [];
+      entries.push(heading);
+      descriptions.set(code, entries);
+    }
+  }
   return {
     ...source,
+    byId: new Map(passages.map((passage) => [passage.noteId, passage])),
+    context: chapter99Context(source.release, headings, passages),
+    descriptions,
     passages,
     links: deduplicatedLinks,
     mentions,
     coverage: {
       status: 'partial',
-      parserVersion: 'chapter99-3',
+      parserVersion: 'chapter99-4',
       sourceDigest: source.sourceDigest,
       supportedGrammar: GRAMMARS,
       totalNoteBlocks: passages.length,
@@ -503,7 +532,7 @@ export function buildChapter99Index(html: string, source: Chapter99Source): Chap
       ).length,
       ambiguousBlocks: passages.filter((passage) => passage.locatorStatus === 'ambiguous').length,
       limitations: [
-        'Only exact 8/10-digit mentions and bounded positive same-note list links are indexed.',
+        'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
         'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
         'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
         'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
@@ -520,6 +549,11 @@ export function findChapter99Evidence(
   input: { code: string; verifiedBase8?: string; countryCode?: string },
 ): {
   evidence: Chapter99Evidence[];
+  descriptions: Array<{
+    sourceCode: string;
+    matchedCode: string;
+    matchLevel: Chapter99Evidence['matchLevel'];
+  }>;
   unmappedEvidence: Chapter99Evidence[];
   coverage: Chapter99Coverage & { unmappedEvidenceCount: number };
 } {
@@ -536,12 +570,19 @@ export function findChapter99Evidence(
   if (input.code.length === 10 && input.verifiedBase8)
     matched.set(input.verifiedBase8, 'rate_line');
   if (input.code.length === 8)
-    for (const code of index.mentions.keys())
-      if (code.length === 10 && code.startsWith(input.code))
-        matched.set(code, 'statistical_subset');
+    for (const keys of [index.mentions, index.descriptions])
+      for (const code of keys.keys())
+        if (code.length === 10 && code.startsWith(input.code))
+          matched.set(code, 'statistical_subset');
   const evidence: Chapter99Evidence[] = [];
+  const descriptions = [...matched].flatMap(([matchedCode, matchLevel]) =>
+    (index.descriptions.get(matchedCode) ?? []).map((sourceCode) => ({
+      matchedCode,
+      matchLevel,
+      sourceCode,
+    })),
+  );
   const unmappedEvidence: Chapter99Evidence[] = [];
-  const byId = new Map(index.passages.map((passage) => [passage.noteId, passage]));
   for (const [matchedCode, matchLevel] of matched)
     for (const passage of index.mentions.get(matchedCode) ?? []) {
       const links = index.links.filter(
@@ -588,23 +629,22 @@ export function findChapter99Evidence(
             ...record(passage, link.heading, 'context_only', 'qualification', link),
             kind: 'compiler_notice',
           });
-        const governing = byId.get(link.governingNoteId);
+        const governing = index.byId.get(link.governingNoteId);
         if (governing && governing !== passage)
           evidence.push(record(governing, link.heading, 'context_only', 'governing', link));
         // Every uniquely located sibling is reachable as qualification context; no scope is inferred from it.
-        for (const sibling of index.passages)
+        for (const sibling of index.mentions.get(link.heading) ?? [])
           if (
             sibling !== governing &&
             sibling !== passage &&
             sibling.locatorStatus === 'recognized' &&
             sibling.subchapter === passage.subchapter &&
-            sibling.noteNumber === passage.noteNumber &&
-            sibling.codeMentions.includes(link.heading)
+            sibling.noteNumber === passage.noteNumber
           )
             evidence.push(record(sibling, link.heading, 'context_only', 'qualification', link));
       }
-      const headings = chapter99Headings(passage.codeMentions);
       if (links.length === 0) {
+        const headings = chapter99Headings(passage.codeMentions);
         const exceptionHeadings = passage.text
           .split(CLAUSE_BREAK)
           .filter((clause) => EXCEPTION.test(clause))
@@ -636,6 +676,7 @@ export function findChapter99Evidence(
   const unmatched = deduplicate(unmappedEvidence);
   return {
     evidence: deduplicate(evidence),
+    descriptions,
     unmappedEvidence: unmatched,
     coverage: { ...index.coverage, unmappedEvidenceCount: unmatched.length },
   };
@@ -643,7 +684,7 @@ export function findChapter99Evidence(
 
 /** Retrieve one complete passage as ordered fragments of at most 2,000 UTF-8 bytes. */
 export function getChapter99Fragments(index: Chapter99Index, noteId: string): NoteFragment[] {
-  const passage = index.passages.find((item) => item.noteId === noteId);
+  const passage = index.byId.get(noteId);
   if (!passage)
     throw validationError('Passage does not belong to this edition and source digest.', {
       reason: 'note_not_found',

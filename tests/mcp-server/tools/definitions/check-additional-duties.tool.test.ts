@@ -81,7 +81,7 @@ const NOT_COMPUTED = [
 const CLEARANCE_LIMITATION =
   'No candidate list, empty or not, establishes that no additional duty applies.';
 const LIMITATIONS = [
-  'Only exact 8/10-digit mentions and bounded positive same-note list links are indexed.',
+  'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
   'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
   'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
   'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
@@ -198,6 +198,225 @@ afterEach(async () => {
 });
 
 describe('additional-duty source contract', () => {
+  const contextHtml = `<div class="misc_title">CHAPTER 99</div><div class="misc_note_title">U.S. Notes</div><li value="1.">1. See 9903.88.01.</li><div class="misc_note_title">Statistical Notes</div><li value="1.">1. For statistical reporting.</li>
+<div class="misc_title">SUBCHAPTER II</div><div class="misc_note_title">U.S. Notes</div>Compiler's Note: The provisions of this subchapter have expired.
+<div class="misc_title">SUBCHAPTER III</div><li>See 9903.88.01.</li><li>Compiler's note: text on following page.</li><li>Compiler's note: read from left to right.</li><li>Compiler's note: 9903.88.02.</li>
+<div class="misc_title">SUBCHAPTER XVI</div>Compiler's note: subchapter deleted.`;
+
+  it('pages chapter then reviewed subchapter context after direct mentions and authorizes only those IDs', async () => {
+    edition = '2026HTSRev24';
+    html = contextHtml;
+    rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles' });
+    const first = success(await call({ code: '9902.14.25', limit: 2 }));
+    expect(first.page.total).toBe(6);
+    const second = success(await call(first.nextCall!.arguments));
+    const last = success(await call(second.nextCall!.arguments));
+    expect(last.nextCall).toBeUndefined();
+    const ii = [...first.passages!, ...second.passages!, ...last.passages!];
+    expect(
+      ii
+        .slice(0, 5)
+        .every((item) => item.roles?.[0] === 'chapter_context' && item.statusMention === false),
+    ).toBe(true);
+    const expiry = ii[5]!;
+    expect(expiry).toMatchObject({ roles: ['subchapter_context'], statusMention: true });
+    expect(
+      success(await call({ code: first.code, noteId: expiry.noteId })).notesPage!.fragments[0]!
+        .text,
+    ).toContain('expired');
+    const iii = success(await call({ code: '9903.88.01' }));
+    expect(iii.passages!.map((item) => item.roles)).toEqual([
+      ['chapter_context'],
+      undefined,
+      ...Array(4).fill(['chapter_context']),
+      ['subchapter_context'],
+      ['subchapter_context'],
+    ]);
+    expect(new Set(iii.passages!.map((item) => item.noteId)).size).toBe(8);
+    failure(await call({ code: iii.code, noteId: expiry.noteId }), 'note_not_found');
+    failure(
+      await call({ code: first.code, noteId: iii.passages!.at(-1)!.noteId }),
+      'note_not_found',
+    );
+    failure(await call({ ...first.nextCall!.arguments, code: iii.code }), 'invalid_cursor');
+    expect(success(await call({ code: '9902.99.99' })).passages).toEqual([]);
+  });
+
+  it.each([
+    ['edition-A', '9902.14.25'],
+    ['2026HTSRev24', '9902.99.99'],
+  ])('leaves unverified notices accessible on %s for %s', async (name, code) => {
+    edition = name;
+    html = contextHtml;
+    rates = [{ htsno: code, indent: '0', description: 'Articles' }];
+    expect(success(await call({ code })).passages).toHaveLength(5);
+    expect(success(await call()).coverage.unscopedCompilerNoticeCount).toBe(5);
+  });
+
+  it('merges description and expiry before paging and leaves only unreachable notices unscoped', async () => {
+    edition = '2026HTSRev24';
+    html = contextHtml;
+    for (const row of rows) delete row.footnotes;
+    rates = [
+      { htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00 or 01012100.' },
+      { htsno: '9903.92', indent: '0', description: 'Products of China in 0101.21.00.' },
+      { htsno: '9903.92.10', indent: '1', description: 'Articles of 0101.21.0010.' },
+    ];
+    const page = success(await call({ countryCode: 'CN', limit: 1 }));
+    expect(page.collectionTotals).toEqual({
+      candidates: 2,
+      evidence: 3,
+      unmappedEvidence: 0,
+      unscopedCompilerNotices: 2,
+    });
+    expect(page.candidates).toMatchObject([
+      { code: '9903.92.10', countryRelation: 'unknown', compilerNoticeCount: 0 },
+    ]);
+    const next = success(await call(page.nextCall!.arguments));
+    expectSlim(next);
+    expect(next.candidates).toMatchObject([
+      {
+        code: '9902.14.25',
+        evidenceCount: 2,
+        compilerNoticeCount: 1,
+        legalStatus: 'not_determined',
+      },
+    ]);
+    const evidence = success(
+      await call({ ...next.candidates![0]!.evidenceFollowUp.arguments, limit: 1 }),
+    );
+    const description = evidence.evidence![0]!;
+    expect(description).toMatchObject({
+      kind: 'heading_description',
+      role: 'mention',
+      relation: 'context_only',
+      matchedCode: '0101.21.00',
+      sourceCode: '9902.14.25',
+      matchLevel: 'rate_line',
+    });
+    expect(description.followUp).toEqual({
+      tool: 'usitc_get_heading',
+      arguments: { code: '9902.14.25' },
+    });
+    expect(description).not.toHaveProperty('noteId');
+    expect(description).not.toHaveProperty('noteLocator');
+    const expiry = success(await call(evidence.nextCall!.arguments)).evidence![0]!;
+    expect(expiry).toMatchObject({
+      kind: 'compiler_notice',
+      relation: 'context_only',
+      role: 'qualification',
+      statusMention: true,
+    });
+    expect(success(await call(expiry.followUp.arguments)).notesPage!.fragments[0]!.text).toContain(
+      'expired',
+    );
+    const orphan = success(
+      await call(page.coverage.unmappedFollowUp!.arguments),
+    ).unmappedEvidence!.at(-1)!;
+    expect(success(await call(orphan.followUp.arguments)).notesPage!.fragments[0]!.text).toContain(
+      'XVI',
+    );
+    const editorial = success(await call({ code: '9903.92.10' })).passages!.at(-1)!;
+    failure(await call({ noteId: editorial.noteId }), 'note_not_found');
+  });
+
+  it('keeps an editorial II block off a candidate and checks scope only on its own row', async () => {
+    edition = '2026HTSRev24';
+    html = contextHtml.replace('The provisions of this subchapter have expired.', 'See next page.');
+    for (const row of rows) delete row.footnotes;
+    rates = [
+      {
+        htsno: '9902.14.25',
+        indent: '0',
+        description: 'Products of Canada in 0101.21.00 and 0101210010.',
+      },
+    ];
+    const page = success(await call({ countryCode: 'CA' }));
+    expect(page.candidates).toMatchObject([
+      { countryRelation: 'named', evidenceCount: 2, compilerNoticeCount: 0 },
+    ]);
+    const evidence = success(await call(page.candidates![0]!.evidenceFollowUp.arguments));
+    expect(evidence.evidence!.map((item) => item.matchLevel)).toEqual(['exact', 'rate_line']);
+    const passage = success(await call({ code: '9902.14.25' })).passages!.at(-1)!;
+    expect(passage).toMatchObject({ roles: ['subchapter_context'], statusMention: false });
+    failure(await call({ countryCode: 'CA', noteId: passage.noteId }), 'note_not_found');
+  });
+
+  it.each([false, true])(
+    'distinguishes unrelated notices from a compiler commodity match (%s)',
+    async (matched) => {
+      for (const row of rows) delete row.footnotes;
+      html = chapterNote(
+        1,
+        `Compiler's note: no scope.<ul><li>Compiler's note: ${matched ? '0101.21.00' : 'unassigned'}.</li></ul>`,
+      );
+      const response = await call();
+      expect(noticeOf(response)).toContain(
+        matched ? 'could not be linked safely' : 'does not establish absence',
+      );
+      const summary = success(response);
+      expect(summary.coverage).toMatchObject({
+        unmappedEvidenceCount: Number(matched),
+        unscopedCompilerNoticeCount: matched ? 1 : 2,
+      });
+      if (matched) {
+        expect(noticeOf(response)).toContain('coverage.unmappedFollowUp');
+        expect(text(response)).toContain('coverage.unmappedFollowUp');
+      }
+      const firstResponse = await call({
+        ...summary.coverage.unmappedFollowUp!.arguments,
+        limit: 1,
+      });
+      expect(noticeOf(firstResponse)).toBeUndefined();
+      const first = success(firstResponse);
+      expect(first.page.total).toBe(2);
+      expect(first.unmappedEvidence![0]!.matchedCode).toBe(matched ? '0101.21.00' : undefined);
+      const passage = await call(first.unmappedEvidence![0]!.followUp.arguments);
+      expect(noticeOf(passage)).toBeUndefined();
+      expect(success(passage).notesPage!.noteId).toBe(first.unmappedEvidence![0]!.noteId);
+      const secondResponse = await call(first.nextCall!.arguments);
+      expect(noticeOf(secondResponse)).toBeUndefined();
+      const second = success(secondResponse);
+      const unscoped = second.unmappedEvidence![0]!;
+      expect(unscoped.noteId).not.toBe(first.unmappedEvidence![0]!.noteId);
+      expect(success(await call(unscoped.followUp.arguments)).notesPage!.noteId).toBe(
+        unscoped.noteId,
+      );
+    },
+  );
+  it('keeps direct and linked passages on an unpublished heading and rejects unrelated IDs', async () => {
+    html = note31Following;
+    const linked = success(await call({ code: '9903.91.06' }));
+    expect(linked.passages).toHaveLength(6);
+    const absent = success(await call({ code: '9902.99.99' }));
+    expect(absent.passages).toEqual([]);
+    failure(
+      await call({ code: absent.code, noteId: linked.passages![0]!.noteId }),
+      'note_not_found',
+    );
+  });
+  it('retains a different-country list verdict when the heading also names the commodity', async () => {
+    for (const row of rows) delete row.footnotes;
+    rates[0]!.description = 'Specified goods in 0101.21.00.';
+    html = chapterNote(
+      1,
+      '<ul><li value="(a)">(a) Heading 9903.88.01 applies to products of China enumerated in this subdivision: <table><tr><td>0101.21.00</td></tr></table></li><li value="(b)">(b) 0101.21.00 concerns 9903.88.02.</li></ul>',
+    );
+    const page = success(await call({ countryCode: 'VN' }));
+    expect(page.candidates!.map(({ code, countryRelation }) => [code, countryRelation])).toEqual([
+      ['9903.88.02', 'unknown'],
+      ['9903.88.01', 'different_country'],
+    ]);
+    const merged = success(await call(page.candidates![1]!.evidenceFollowUp.arguments));
+    expect(merged.evidence).toMatchObject([
+      {
+        kind: 'explicit_list_link',
+        relation: 'inclusion_candidate',
+        countryRelation: 'different_country',
+      },
+      { kind: 'heading_description', relation: 'context_only', countryRelation: 'unknown' },
+    ]);
+  });
   it('pages a Chapter 99 heading in source order, including linked children without literal mentions', async () => {
     html = note31Following;
     const first = success(await call({ code: '9903.91.06', limit: 2 }));
@@ -558,10 +777,15 @@ describe('additional-duty source contract', () => {
       const result = success(response);
       expect(result).toMatchObject({
         found: false,
-        coverage: { parserVersion: 'not_run' },
+        coverage: {
+          parserVersion: 'not_run',
+          unmappedEvidenceCount: 0,
+          unscopedCompilerNoticeCount: 0,
+        },
         page: { total: 0 },
       });
       expect(result.guidance).toContain('usitc_get_heading');
+      expect(result).not.toHaveProperty('collectionTotals');
       expect(response.structuredContent).not.toHaveProperty('notice');
       expect(result.coverage).not.toHaveProperty('limitations');
       expectLimitationsOnce(result, MISS_LIMITATIONS);
@@ -594,7 +818,12 @@ describe('additional-duty source contract', () => {
   it('orders candidates and counts every evidence kind and collection', async () => {
     html = allKinds;
     const result = success(await call());
-    expect(result.collectionTotals).toEqual({ candidates: 4, evidence: 7, unmappedEvidence: 3 });
+    expect(result.collectionTotals).toEqual({
+      candidates: 4,
+      evidence: 7,
+      unmappedEvidence: 2,
+      unscopedCompilerNotices: 1,
+    });
     expect(
       result.candidates!.map(({ code, evidenceCount, compilerNoticeCount }) => ({
         code,
@@ -692,15 +921,17 @@ describe('additional-duty source contract', () => {
       'unmappedEvidenceCount',
       'unmappedFollowUp',
       'unresolvedReferenceBlocks',
+      'unscopedCompilerNoticeCount',
     ]);
     expect(first.coverage).toMatchObject({
       status: 'partial',
-      parserVersion: 'chapter99-3',
+      parserVersion: 'chapter99-4',
       totalNoteBlocks: 8,
       parsedListBlocks: 1,
       unresolvedReferenceBlocks: 2,
       ambiguousBlocks: 3,
-      unmappedEvidenceCount: 3,
+      unmappedEvidenceCount: 2,
+      unscopedCompilerNoticeCount: 1,
     });
     // The notes response-byte digest is published at the 16-hex width every other digest uses.
     expect(first.coverage.sourceDigest).toBe(
@@ -709,7 +940,12 @@ describe('additional-duty source contract', () => {
     expect(first).toMatchObject({
       notComputed: NOT_COMPUTED,
       countryFilter: { mode: 'retain_unknown', namedCount: 0, unknownCount: 0 },
-      collectionTotals: { candidates: 4, evidence: 7, unmappedEvidence: 3 },
+      collectionTotals: {
+        candidates: 4,
+        evidence: 7,
+        unmappedEvidence: 2,
+        unscopedCompilerNotices: 1,
+      },
       baseLine: { code: '0101.21.00.10' },
       normalization: { charset: 'utf-8' },
     });
@@ -884,6 +1120,7 @@ describe('additional-duty source contract', () => {
       candidates: 0,
       evidence: 0,
       unmappedEvidence: 1,
+      unscopedCompilerNotices: 0,
     });
     expect(text(unmapped)).toContain('could not be linked safely');
   });

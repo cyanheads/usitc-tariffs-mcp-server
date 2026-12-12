@@ -36,7 +36,13 @@ const countryRelationSchema = z.enum(['named', 'unknown', 'different_country', '
 const evidenceSchema = z
   .object({
     kind: z
-      .enum(['footnote', 'explicit_list_link', 'same_passage_mention', 'compiler_notice'])
+      .enum([
+        'footnote',
+        'explicit_list_link',
+        'same_passage_mention',
+        'compiler_notice',
+        'heading_description',
+      ])
       .describe('Published pointer or parser evidence kind.'),
     relation: z
       .enum(['inclusion_candidate', 'exclusion_or_exception', 'context_only'])
@@ -51,13 +57,13 @@ const evidenceSchema = z
       .string()
       .optional()
       .describe(
-        'Matched commodity code in canonical dotted form (NNNN.NN.NN or NNNN.NN.NN.NN); absent for unresolved compiler scope.',
+        'Matched commodity code in canonical dotted form (NNNN.NN.NN or NNNN.NN.NN.NN), absent for compiler context without a commodity match.',
       ),
     matchLevel: z
       .enum(['exact', 'rate_line', 'statistical_subset'])
       .optional()
       .describe(
-        'Exact, verified parent or narrower statistical reference; absent on a footnote from an ancestor row that is not the inherited rate source.',
+        'Exact, verified parent or narrower statistical reference. Absent for compiler context without a match and ancestor footnotes outside the inherited rate source.',
       ),
     noteId: z.string().optional().describe('Complete supporting passage identifier.'),
     noteLocator: z
@@ -68,7 +74,7 @@ const evidenceSchema = z
       .string()
       .optional()
       .describe(
-        'Referenced Chapter 99 code in canonical dotted form (9903.NN.NN), equal to its candidate code; absent when unresolved.',
+        'Referenced Chapter 99 code in canonical dotted form (99NN.NN.NN), equal to its candidate code and absent when unresolved.',
       ),
     statusMention: z
       .boolean()
@@ -97,7 +103,20 @@ const evidenceSchema = z
       .optional()
       .describe('Complete source footnote, including sparse fields.'),
     followUp: z
-      .union([followUpSchema, nodeFollowUpSchema.describe('Exact source-row lookup.')])
+      .union([
+        followUpSchema,
+        nodeFollowUpSchema.describe('Exact source-row lookup.'),
+        z
+          .object({
+            tool: z
+              .literal('usitc_get_heading')
+              .describe('Read the published heading description.'),
+            arguments: z
+              .object({ code: z.string().describe('Eight-digit candidate code.') })
+              .describe('Exact heading lookup.'),
+          })
+          .describe('Heading description lookup by candidate code.'),
+      ])
       .describe('Retrieve the full passage or source row without guessed selectors.'),
   })
   .describe('Complete source evidence reference, without an inline note passage.');
@@ -213,8 +232,15 @@ export const additionalDutiesOutputSchema = z.object({
         .number()
         .int()
         .optional()
-        .describe('Complete unmatched evidence count, including unresolved compiler context.'),
-      unmappedFollowUp: followUpSchema.optional().describe('Retrieve all unresolved evidence.'),
+        .describe('Commodity matches without a safely linked heading.'),
+      unscopedCompilerNoticeCount: z
+        .number()
+        .int()
+        .optional()
+        .describe('Unscoped compiler notices after the commodity matches in the unmapped view.'),
+      unmappedFollowUp: followUpSchema
+        .optional()
+        .describe('Retrieve commodity matches followed by unscoped compiler notices.'),
     })
     .describe(
       'Partial coverage, never a completeness or clearance claim. The first candidates page (no cursor) carries the measured facts; every other page carries status only. Parser limitations are listed in notices.',
@@ -244,7 +270,16 @@ export const additionalDutiesOutputSchema = z.object({
     .object({
       candidates: z.number().int().describe('Merged candidate count.'),
       evidence: z.number().int().describe('All candidate evidence records.'),
-      unmappedEvidence: z.number().int().describe('All unresolved evidence records.'),
+      unmappedEvidence: z
+        .number()
+        .int()
+        .describe('Commodity matches without a safely linked heading.'),
+      unscopedCompilerNotices: z
+        .number()
+        .int()
+        .describe(
+          'Additional compiler notices without a commodity match or verified subchapter route.',
+        ),
     })
     .optional()
     .describe('Complete collection totals before page selection; first candidates page only.'),
@@ -266,7 +301,9 @@ export const additionalDutiesOutputSchema = z.object({
   unmappedEvidence: z
     .array(evidenceSchema)
     .optional()
-    .describe('Selected unmatched references, including unresolved compiler notices.'),
+    .describe(
+      'Unlinked commodity matches first, followed by unscoped compiler notices. The page total spans both.',
+    ),
   passages: z
     .array(
       z
@@ -281,10 +318,16 @@ export const additionalDutiesOutputSchema = z.object({
             .enum(['recognized', 'ambiguous'])
             .describe('Whether the legal label is understood.'),
           roles: z
-            .array(z.enum(['governing', 'product_list']))
+            .array(z.enum(['governing', 'product_list', 'chapter_context', 'subchapter_context']))
             .optional()
             .describe(
-              'Roles from the parsed links for this heading. A passage may serve both roles.',
+              'Parsed link and navigational context roles. A passage can serve multiple roles.',
+            ),
+          statusMention: z
+            .boolean()
+            .optional()
+            .describe(
+              'On context passages, whether the source mentions status words. Legal status remains undetermined.',
             ),
           listCodeCount: z
             .number()
@@ -295,7 +338,9 @@ export const additionalDutiesOutputSchema = z.object({
         .describe('Indexed source passage for the selected Chapter 99 heading.'),
     )
     .optional()
-    .describe('Direct heading mentions and parsed link endpoints in document order.'),
+    .describe(
+      'Direct mentions and link endpoints, then chapter and verified subchapter context for published headings. Each group retains source order.',
+    ),
   notesPage: z
     .object({
       noteId: z.string().describe('Query-bound source passage.'),

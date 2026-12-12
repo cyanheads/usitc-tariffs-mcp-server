@@ -2,8 +2,10 @@
  * @fileoverview Behavioral coverage of Chapter 99 segmentation, legal-link polarity and lossless fragments.
  * @module tests/services/chapter99/chapter99-index.test
  */
+import { createHash } from 'node:crypto';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { describe, expect, it } from 'vitest';
+import { chapter99Context } from '@/services/chapter99/chapter99-context.js';
 import {
   buildChapter99Index,
   findChapter99Evidence,
@@ -21,6 +23,31 @@ import {
 const source = { release: '2026HTSRev21', sourceDigest: 'literal-response-byte-digest' };
 
 describe('Chapter 99 scanner CPU growth', () => {
+  it.each(['0101.21.0010.\n', '0101.21.00..10\n', 'Products of Canada\n0101.21.00\n'])(
+    'bounds repeated description scans for %j',
+    (line) => {
+      const measurements = [];
+      for (const size of [5000, 20000, 80000]) {
+        const description = line.repeat(Math.floor(size / line.length));
+        const rates = new Map([['99021425', { description }]]);
+        const html = chapterNote(1, 'Reserved.');
+        buildChapter99Index(html, source, rates);
+        const start = process.threadCpuUsage();
+        for (let i = 0; i < 5; i++) {
+          const index = buildChapter99Index(html, source, rates);
+          expect(findChapter99Evidence(index, { code: '01012100' }).descriptions).toHaveLength(
+            line.includes('..') ? 0 : 1,
+          );
+          expect(productCountry(description)).toBeUndefined();
+        }
+        const cpu = process.threadCpuUsage(start);
+        measurements.push(cpu.user + cpu.system);
+        expect(cpu.user + cpu.system).toBeLessThan(500_000);
+      }
+      expect(measurements[2]! / Math.max(1, measurements[0]!)).toBeLessThan(64);
+      console.info({ line, cpuUs: measurements });
+    },
+  );
   it.each(['unclosed', 'prefixes', 'openers', 'line_break', 'whitespace_breaks'])(
     'bounds %s scans over a 64-fold input span',
     (shape) => {
@@ -463,6 +490,31 @@ describe('bounded legal-link grammars', () => {
 });
 
 describe('exact code matching and precision', () => {
+  it('matches independent description tokens once per row and precision without manufacturing note links', () => {
+    const index = buildChapter99Index(
+      chapterNote(1, 'Reserved.'),
+      source,
+      new Map([
+        ['99021425', { description: '0101.21.00, 01012100, 0101.21.0010, 0101.21.00.10.' }],
+        ['99021426', { description: '0101.21 x01012100 0101.21.00.1 0101.21.00..10 9902.14.25.' }],
+        ['990392', { description: '0101.21.00.' }],
+      ]),
+    );
+    expect([...index.descriptions.keys()]).toEqual(['01012100', '0101210010']);
+    const lookup = (code: string, verifiedBase8?: string) =>
+      findChapter99Evidence(index, { code, ...(verifiedBase8 && { verifiedBase8 }) }).descriptions;
+    expect(lookup('01012100')).toEqual([
+      { sourceCode: '99021425', matchedCode: '01012100', matchLevel: 'exact' },
+      { sourceCode: '99021425', matchedCode: '0101210010', matchLevel: 'statistical_subset' },
+    ]);
+    expect(lookup('0101210010')).toEqual([
+      { sourceCode: '99021425', matchedCode: '0101210010', matchLevel: 'exact' },
+    ]);
+    expect(lookup('0101210020')).toEqual([]);
+    expect(lookup('0101210020', '01012100')).toEqual([
+      { sourceCode: '99021425', matchedCode: '01012100', matchLevel: 'rate_line' },
+    ]);
+  });
   it('accepts complete sentence-final tokens while rejecting malformed continuations', () => {
     const index = buildChapter99Index(
       chapterNote(
@@ -521,6 +573,21 @@ describe('exact code matching and precision', () => {
 });
 
 describe('passages and fragments', () => {
+  it('assigns exactly the eight-digit headings printed in the Rev24 II and III schedules', () => {
+    const headings = new Set(
+      Array.from({ length: 20_000 }, (_, index) => String(99020000 + index)),
+    );
+    const { subchapters } = chapter99Context('2026HTSRev24', headings, []);
+    // SHA-256 over sorted distinct undotted left-column codes from each USITC PDF, LF separated.
+    for (const [name, count, digest] of [
+      ['II', 1655, '3955e4e26c42bee1a69ec11bed44fede23052a5487635be99768f16ae2d92f4a'],
+      ['III', 651, '70ccbb4c3edb9ecc9f55a7c4af35b969d8033f102b11e926e480c0fdf4d9d594'],
+    ] as const) {
+      const members = [...headings].filter((code) => subchapters.get(code) === name);
+      expect(members).toHaveLength(count);
+      expect(createHash('sha256').update(members.join('\n')).digest('hex')).toBe(digest);
+    }
+  });
   it('links only directly owned numbered code-only following-list entries and retains the complete governor', () => {
     const html = chapterNote(
       1,

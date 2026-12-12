@@ -33,6 +33,7 @@ import {
   CLEARANCE_LIMITATION,
   findChapter99Evidence,
   productCountry,
+  STATUS_MENTION,
 } from './chapter99-index.js';
 import { pageChapter99Note, selectHeadingPassages } from './chapter99-passages.js';
 
@@ -53,7 +54,7 @@ const NOT_COMPUTED = [
 const ZERO_NOTICE =
   'No Chapter 99 candidates were identified by the supported parser. Coverage is partial and this does not establish absence of additional duties. Call usitc_get_heading for the base classification and usitc_list_reference with topic identifiers for coverage guidance.';
 const UNMAPPED_NOTICE =
-  'Matching Chapter 99 passages could not be linked safely to a heading. Call usitc_check_additional_duties with a returned noteId to inspect the full supporting passages.';
+  'Matching Chapter 99 passages could not be linked safely to a heading. Open coverage.unmappedFollowUp, then use each matching record’s followUp to read the complete passage for its noteId.';
 const MISS_LIMITATION =
   'No notes search was performed because this exact base number does not exist.';
 const NO_HEADING_PASSAGES =
@@ -103,7 +104,7 @@ type Evidence = Omit<
   Chapter99Evidence,
   'kind' | 'matchedCode' | 'matchLevel' | 'noteId' | 'noteLocator'
 > & {
-  kind: Chapter99Evidence['kind'] | 'footnote';
+  kind: Chapter99Evidence['kind'] | 'footnote' | 'heading_description';
   matchedCode?: string;
   matchLevel?: Chapter99Evidence['matchLevel'];
   noteId?: string;
@@ -113,7 +114,7 @@ type Evidence = Omit<
   sourceNodeId?: string;
   sourceScope?: 'selected_row' | 'ancestor' | 'inherited_rate_source';
   inheritedColumns?: string[];
-  followUp: FollowUp | NodeFollowUp;
+  followUp: FollowUp | NodeFollowUp | { tool: 'usitc_get_heading'; arguments: { code: string } };
 };
 type CompletedIndex = {
   charset: string;
@@ -226,7 +227,7 @@ export class AdditionalDutiesService {
       const nodes = buildHeadingTree(base.rows, code.heading);
       const row = resolveDutyNode(nodes, code.digits);
       if (!row) return { base, nodes, row, completed: undefined };
-      const completed = cached ?? (await this.loadIndex(session));
+      const completed = cached ?? (await this.loadIndex(session, ctx.signal));
       return { base, nodes, row, completed };
     });
     const { base, nodes, row, completed } = assembled.data;
@@ -261,6 +262,7 @@ export class AdditionalDutiesService {
               unresolvedReferenceBlocks: 0,
               ambiguousBlocks: 0,
               unmappedEvidenceCount: 0,
+              unscopedCompilerNoticeCount: 0,
               // No unmappedFollowUp: the unmapped view of a missing base number misses again.
             }
           : partial,
@@ -289,14 +291,10 @@ export class AdditionalDutiesService {
     const evidence = found.evidence.map(published);
     const unmapped = found.unmappedEvidence.map(published);
     const referenced = new Set([...evidence, ...unmapped].map((item) => item.noteId));
-    for (const passage of completed.index.passages) {
+    const context = completed.index.context;
+    for (const passage of context.unscoped) {
       ctx.signal?.throwIfAborted();
-      if (
-        !passage.compilerNotice ||
-        referenced.has(passage.noteId) ||
-        passage.codeMentions.some((mention) => !mention.startsWith('99'))
-      )
-        continue;
+      if (referenced.has(passage.noteId)) continue;
       unmapped.push({
         kind: 'compiler_notice',
         relation: 'context_only',
@@ -321,6 +319,9 @@ export class AdditionalDutiesService {
       entries.push(item);
       grouped.set(key, entries);
     }
+    const descriptions = Map.groupBy(found.descriptions, (match) => match.sourceCode);
+    for (const heading of descriptions.keys()) if (!grouped.has(heading)) grouped.set(heading, []);
+    const unscopedCompilerNotices = unmapped.length - found.coverage.unmappedEvidenceCount;
     const evidenceNoteIds = new Set(evidence.flatMap((item) => (item.noteId ? [item.noteId] : [])));
     const countryLinks = Map.groupBy(
       completed.index.links.filter(
@@ -329,6 +330,7 @@ export class AdditionalDutiesService {
       (link) => link.heading,
     );
     const candidates = [...grouped].map(([digits, items]) => {
+      ctx.signal?.throwIfAborted();
       const candidateCode = normalizeCode(digits).code;
       const rate = completed.rates.get(digits);
       const headingCountry = rate ? productCountry(rate.description) : undefined;
@@ -341,6 +343,7 @@ export class AdditionalDutiesService {
           : args.countryCode === headingCountry
             ? 'named'
             : 'different_country';
+      // The heading's own scope is counted once, independently of how it was discovered.
       const relations = [
         ...items.map((item) => item.countryRelation),
         ...(headingRelation ? [headingRelation] : []),
@@ -359,9 +362,42 @@ export class AdditionalDutiesService {
           : relations.includes('named')
             ? ('named' as const)
             : headingRelation === 'different_country' ||
-                items.every((item) => item.countryRelation === 'different_country')
+                (items.length > 0 &&
+                  items.every((item) => item.countryRelation === 'different_country'))
               ? ('different_country' as const)
               : ('unknown' as const);
+      const matches = descriptions.get(digits);
+      if (rate && matches) {
+        const statusMention = STATUS_MENTION.test(rate.description);
+        for (const match of matches) {
+          items.push({
+            kind: 'heading_description',
+            relation: 'context_only',
+            role: 'mention',
+            sourceCode: candidateCode,
+            matchedCode: normalizeCode(match.matchedCode).code,
+            matchLevel: match.matchLevel,
+            countryRelation: headingRelation ?? (args.countryCode ? 'unknown' : 'not_requested'),
+            statusMention,
+            followUp: { tool: 'usitc_get_heading', arguments: { code: candidateCode } },
+          });
+        }
+      }
+      if (context.subchapters.get(digits) === 'II') {
+        for (const passage of context.expiry) {
+          items.push({
+            kind: 'compiler_notice',
+            relation: 'context_only',
+            role: 'qualification',
+            sourceCode: candidateCode,
+            noteId: passage.noteId,
+            noteLocator: passage.noteLocator,
+            statusMention: passage.statusMention,
+            countryRelation: args.countryCode ? 'unknown' : 'not_requested',
+            followUp: follow({ noteId: passage.noteId }),
+          });
+        }
+      }
       return {
         code: candidateCode,
         headingResolved: rate !== undefined,
@@ -404,10 +440,17 @@ export class AdditionalDutiesService {
       cursor,
     };
     const notice =
-      candidates.length === 0 ? (unmapped.length ? UNMAPPED_NOTICE : ZERO_NOTICE) : undefined;
+      candidates.length === 0
+        ? coverageFacts.unmappedEvidenceCount
+          ? UNMAPPED_NOTICE
+          : ZERO_NOTICE
+        : undefined;
     if (args.noteId) {
       const noteId = args.noteId;
-      if (![...evidence, ...unmapped].some((item) => item.noteId === noteId))
+      if (
+        !unmapped.some((item) => item.noteId === noteId) &&
+        !grouped.values().some((items) => items.some((item) => item.noteId === noteId))
+      )
         throw validationError(
           'noteId is not supporting evidence for this commodity and country query. Repeat without noteId to obtain valid passage references.',
           { reason: 'note_not_found' },
@@ -480,7 +523,7 @@ export class AdditionalDutiesService {
       coverage: {
         ...coverageFacts,
         sourceDigest: shortDigest(coverageFacts.sourceDigest),
-        unmappedEvidenceCount: unmapped.length,
+        unscopedCompilerNoticeCount: unscopedCompilerNotices,
         unmappedFollowUp: follow({ view: 'unmapped' }),
       },
       countryFilter: {
@@ -494,8 +537,9 @@ export class AdditionalDutiesService {
       },
       collectionTotals: {
         candidates: candidates.length,
-        evidence: evidence.length,
-        unmappedEvidence: unmapped.length,
+        evidence: candidates.reduce((total, candidate) => total + candidate.evidenceCount, 0),
+        unmappedEvidence: coverageFacts.unmappedEvidenceCount,
+        unscopedCompilerNotices,
       },
     };
     const result = packPage({
@@ -526,22 +570,30 @@ export class AdditionalDutiesService {
     return this.completed;
   }
 
-  private async loadIndex(session: UsitcEditionSession): Promise<CompletedIndex> {
+  private async loadIndex(
+    session: UsitcEditionSession,
+    signal: AbortSignal | undefined,
+  ): Promise<CompletedIndex> {
     const rateSnapshot = await session.getChapter('99');
     const notes = await session.getChapter99Source();
-    const index = buildChapter99Index(notes.html, {
-      release: session.release.name,
-      sourceDigest: notes.digest,
-    });
+    const rates = new Map<string, TariffRow>();
+    for (const rate of rateSnapshot.rows) {
+      if (rate.htsno) rates.set(normalizeCode(rate.htsno).digits, rate);
+    }
+    const index = buildChapter99Index(
+      notes.html,
+      {
+        release: session.release.name,
+        sourceDigest: notes.digest,
+      },
+      rates,
+      signal,
+    );
     const digest = digestValue([
       index.sourceDigest,
       rateSnapshot.digest,
       index.coverage.parserVersion,
     ]);
-    const rates = new Map<string, TariffRow>();
-    for (const rate of rateSnapshot.rows) {
-      if (rate.htsno) rates.set(normalizeCode(rate.htsno).digits, rate);
-    }
     return {
       charset: notes.charset,
       index,
@@ -569,7 +621,7 @@ export class AdditionalDutiesService {
           'The completed Chapter 99 index expired, was evicted, or changed edition. Repeat without a cursor.',
           { reason: 'cursor_expired' },
         );
-      return cached ? Promise.resolve(cached) : this.loadIndex(session);
+      return cached ? Promise.resolve(cached) : this.loadIndex(session, ctx.signal);
     });
     const completed = assembled.data;
     this.completed = completed;
@@ -683,7 +735,7 @@ export class AdditionalDutiesService {
               matchLevel: entry.scope === 'inherited_rate_source' ? 'rate_line' : 'exact',
             }),
             countryRelation: countryCode ? 'unknown' : 'not_requested',
-            statusMention: /\b(?:expired|terminated|suspended)\b/i.test(footnote.value ?? ''),
+            statusMention: STATUS_MENTION.test(footnote.value ?? ''),
             sourceNodeId: entry.node.nodeId,
             sourceScope: entry.scope,
             ...(entry.columns.length && { inheritedColumns: entry.columns }),

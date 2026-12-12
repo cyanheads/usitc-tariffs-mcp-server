@@ -5,7 +5,7 @@
 import { packPage } from '../tariffs/pagination.js';
 import { type Chapter99Index, getChapter99Fragments } from './chapter99-index.js';
 
-/** Find direct mentions and both endpoints of parsed links, in source order. */
+/** Direct mentions and links precede broader context, with source order within each group. */
 export function selectHeadingPassages(index: Chapter99Index, heading: string) {
   const mentions = new Set(index.mentions.get(heading)?.map((passage) => passage.noteId));
   const governing = new Set<string>();
@@ -15,23 +15,36 @@ export function selectHeadingPassages(index: Chapter99Index, heading: string) {
     governing.add(link.governingNoteId);
     lists.add(link.listNoteId);
   }
-  return index.passages.flatMap((passage) => {
+  const { headings, subchapters, notices } = index.context;
+  const published = headings.has(heading);
+  const subchapter = subchapters.get(heading);
+  const direct = [];
+  const context = [];
+  for (const passage of index.passages) {
     const { noteId, noteLocator, locatorStatus } = passage;
-    const roles: Array<'governing' | 'product_list'> = [];
+    const roles: Array<'governing' | 'product_list' | 'chapter_context' | 'subchapter_context'> =
+      [];
     const isList = lists.has(noteId);
     if (governing.has(noteId)) roles.push('governing');
     if (isList) roles.push('product_list');
-    if (!roles.length && !mentions.has(noteId)) return [];
-    return [
-      {
-        noteId,
-        noteLocator,
-        locatorStatus,
-        ...(roles.length > 0 && { roles }),
-        ...(isList && { listCodeCount: passage.listCodes.length }),
-      },
-    ];
-  });
+    const linked = roles.length > 0 || mentions.has(noteId);
+    const chapterContext = published && !passage.subchapter;
+    const subchapterContext = passage.subchapter === subchapter && notices.has(noteId);
+    if (chapterContext) roles.push('chapter_context');
+    if (subchapterContext) roles.push('subchapter_context');
+    if (!linked && !roles.length) continue;
+    const item = {
+      noteId,
+      noteLocator,
+      locatorStatus,
+      ...((chapterContext || subchapterContext) && { statusMention: passage.statusMention }),
+      ...(roles.length > 0 && { roles }),
+      ...(isList && { listCodeCount: passage.listCodes.length }),
+    };
+    if (linked) direct.push(item);
+    else context.push(item);
+  }
+  return [...direct, ...context];
 }
 
 type PageIdentity = Omit<Parameters<typeof packPage>[0], 'items' | 'build'>;
