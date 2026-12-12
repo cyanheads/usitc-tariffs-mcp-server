@@ -161,6 +161,62 @@ describe('chapter browsing', () => {
     expect(response.structuredContent).not.toHaveProperty('headings');
   });
 
+  it('paginates across the chapter 69 spacer without filling the gap in the published notes', async () => {
+    sectionHtml =
+      '<div class="misc_title">SECTION XIII</div><div class="misc_numbering">XIII-1</div>';
+    chapterHtml =
+      '<div class="misc_title">CHAPTER 69</div><div class="misc_note_title">Additional U.S. Notes</div><ul><li>3. Thickness.</li></ul><div class="misc_paragraph"></div><div class="misc_paragraph"> \t </div><ul><li>5. Other articles.</li></ul>';
+    const first = assertParity(await callNotes('69', 1));
+    expect(first.page).toMatchObject({ total: 2, returned: 1 });
+    expect(first.notes).toEqual([
+      {
+        document: 'chapter',
+        group: 'Additional U.S. Notes',
+        noteNumber: '3',
+        text: '3. Thickness.',
+      },
+    ]);
+    const last = assertParity(await callNotes('69', 1, first.page.nextCursor));
+    expect(last.notes).toEqual([
+      {
+        document: 'chapter',
+        group: 'Additional U.S. Notes',
+        noteNumber: '5',
+        text: '5. Other articles.',
+      },
+    ]);
+    expect(last.page).toEqual({ total: 2, returned: 1, effectiveLimit: 1 });
+  });
+
+  it('reads dotted paragraphs and bare note numbers without changing the published text', async () => {
+    chapterHtml =
+      '<div class="misc_title">CHAPTER 85</div><div class="misc_note_title">Notes</div><ul><li>2\t For a list of approved standards</li><li>10 Heading 8537</li><li>   1    For the purposes of statistical reporting</li></ul><div class="misc_paragraph"><u>Subheading Note</u></div><div class="misc_paragraph">1. Subheading 6005.35</div><div class="misc_paragraph">2 Another paragraph</div>';
+    const { notes } = assertParity(await callNotes());
+    expect(notes?.map(({ noteNumber, text }) => [noteNumber, text])).toEqual([
+      [undefined, 'Unnumbered section note.'],
+      ['2', '2 For a list of approved standards'],
+      ['10', '10 Heading 8537'],
+      ['1', '1 For the purposes of statistical reporting'],
+      ['1', '1. Subheading 6005.35'],
+      ['2', '2 Another paragraph'],
+    ]);
+  });
+
+  it('keeps tariff references, ordinary text and numeric tables unnumbered', async () => {
+    chapterHtml =
+      '<div class="misc_title">CHAPTER 85</div><div class="misc_note_title">Notes</div><ul><li>8507.60.00 Lithium-ion</li><li>8507 Heading</li><li>85076000 Rate line</li></ul><div class="misc_paragraph">See note 2.</div><table class="misc_table"><tr><td>3.</td><td>Cells</td></tr></table>';
+    const { notes } = assertParity(await callNotes());
+    expect(notes?.map(({ text }) => text)).toEqual([
+      'Unnumbered section note.',
+      '8507.60.00 Lithium-ion',
+      '8507 Heading',
+      '85076000 Rate line',
+      'See note 2.',
+      '3.\tCells',
+    ]);
+    for (const note of notes ?? []) expect(note).not.toHaveProperty('noteNumber');
+  });
+
   it('continues only the original note snapshot and rejects mismatched selectors and offsets', async () => {
     const first = assertParity(await callNotes('85', 1));
     const cursor = first.page.nextCursor;
@@ -275,6 +331,16 @@ describe('chapter browsing', () => {
     [
       'empty section group',
       '<div class="misc_title">SECTION XVI</div><div class="misc_numbering">XVI-1</div><div class="misc_note_title">Notes</div>',
+      'text/html; charset=utf-8',
+    ],
+    [
+      'empty list item after a valid passage',
+      '<div class="misc_title">SECTION XVI</div><div class="misc_note_title">Notes</div><ul><li>1. First.</li><li> </li></ul>',
+      'text/html; charset=utf-8',
+    ],
+    [
+      'group containing only paragraph spacers',
+      '<div class="misc_title">SECTION XVI</div><div class="misc_note_title">Notes</div><div class="misc_paragraph"></div><div class="misc_note_title">U.S. Notes</div><ul><li>1. Second group.</li></ul>',
       'text/html; charset=utf-8',
     ],
     ['undeclared charset', section85, 'text/html'],

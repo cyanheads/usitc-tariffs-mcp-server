@@ -73,10 +73,14 @@ export function parseChapterNoteDocument(
       invalidNotes(expectedTitle, sourceUrl);
   }
 
-  function addPassage(node: Element): void {
-    const text = normalizeText(node);
+  function addPassage(node: Element, paragraph?: string): void {
+    const text = paragraph ?? normalizeText(node);
     if (!text) invalidNotes(expectedTitle, sourceUrl);
-    const noteNumber = node.tagName === 'li' ? /^(\d+)\.(?:\s|$)/.exec(text)?.[1] : undefined;
+    // An undotted token of four or more digits could be an HTS heading or rate line.
+    const noteNumber =
+      node.tagName === 'li' || paragraph !== undefined
+        ? (/^(\d+)\.(?:\s|$)/.exec(text)?.[1] ?? /^(\d{1,3})(?:\s|$)/.exec(text)?.[1])
+        : undefined;
     passages.push({
       ...(group !== undefined && { group }),
       ...(subchapter !== undefined && { subchapter }),
@@ -127,10 +131,11 @@ export function parseChapterNoteDocument(
       pageNumber ||= Boolean(normalizeText(node));
       continue;
     }
-    const heading = className === 'misc_paragraph' ? normalizeText(node) : undefined;
-    if (className === 'misc_note_title' || (heading && NOTE_TITLE.test(heading))) {
+    const paragraph = className === 'misc_paragraph' ? normalizeText(node) : undefined;
+    if (paragraph === '') continue;
+    if (className === 'misc_note_title' || (paragraph && NOTE_TITLE.test(paragraph))) {
       requireGroupContents();
-      group = heading ?? normalizeText(node);
+      group = paragraph ?? normalizeText(node);
       if (!group) invalidNotes(expectedTitle, sourceUrl);
       groupStart = passages.length;
     } else if (node.tagName === 'ul' || node.tagName === 'ol') {
@@ -142,8 +147,8 @@ export function parseChapterNoteDocument(
           addPassage(item);
         } else if (normalizeText(item)) invalidNotes(expectedTitle, sourceUrl);
       }
-    } else if (className === 'misc_paragraph' || className === 'misc_table') {
-      addPassage(node);
+    } else if (paragraph !== undefined || className === 'misc_table') {
+      addPassage(node, paragraph);
     } else {
       invalidNotes(expectedTitle, sourceUrl);
     }
