@@ -7,7 +7,11 @@
 /** Reviewed General Statistical Notes edition, independent of General Note 3 verification. */
 export const statisticalNotesEdition = '2026HTSRev21';
 /** Editions whose complete General Statistical Notes text matches the reviewed edition. */
-export const verifiedStatisticalEditions: readonly string[] = ['2026HTSRev22', '2026HTSRev23'];
+export const verifiedStatisticalEditions: readonly string[] = [
+  '2026HTSRev22',
+  '2026HTSRev23',
+  '2026HTSRev24',
+];
 
 /** Edition-specific official General Statistical Notes PDF. */
 export function statisticalNotesUrl(edition: string): string {

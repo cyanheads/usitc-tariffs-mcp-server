@@ -255,7 +255,7 @@ export function listQuantityUnits() {
 
 /** Published application navigation labels, retaining their source spelling and capture provenance. */
 export function listChapterReferences() {
-  return chapterSections.flatMap((section) =>
+  const items = chapterSections.flatMap((section) =>
     section.chapters.map((chapter) => ({
       kind: 'chapter' as const,
       chapter: normalizeChapter(chapter.title.slice(8)),
@@ -263,12 +263,17 @@ export function listChapterReferences() {
       section: section.title.replace(/:$/, ''),
       sectionLabel: section.label,
       reserved: chapter.title === 'Chapter 77',
+    })),
+  );
+  return {
+    decoder: {
       sourceUrl: chapterLabelsSource,
       capturedAt: '2026-10-25',
       labelSource: 'published_application_navigation' as const,
       scheduleUrl: 'https://hts.usitc.gov/',
-    })),
-  );
+    },
+    items,
+  };
 }
 
 /** Identifier, inheritance and evidence semantics needed to interpret tariff responses. */

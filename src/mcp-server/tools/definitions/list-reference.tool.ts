@@ -6,6 +6,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { pageNotice, readCursor } from '../../../services/tariffs/pagination.js';
 import { TariffService } from '../../../services/tariffs/tariff-service.js';
+import { releaseMetadataSchema } from '../../../services/usitc/types.js';
 import { getUsitcService } from '../../../services/usitc/usitc-service.js';
 import { enrichmentTrailer, formatSourceData } from '../reply.js';
 import { listEnrichment, metadataShape, pageSchema, paginationInputShape } from '../schemas.js';
@@ -39,12 +40,6 @@ const referenceItemSchema = z
         section: z.string().describe('Published section identifier.'),
         sectionLabel: z.string().describe('Published section title.'),
         reserved: z.boolean().describe('Whether this chapter is reserved.'),
-        sourceUrl: z.string().describe('Label source URL.'),
-        capturedAt: z.string().describe('Date the navigation labels were captured.'),
-        labelSource: z
-          .literal('published_application_navigation')
-          .describe('Label extraction provenance.'),
-        scheduleUrl: z.string().describe('Official tariff schedule.'),
       })
       .describe('One published chapter and its section navigation labels.'),
     z
@@ -62,67 +57,65 @@ const referenceItemSchema = z
         'One edition-pinned published quantity unit; the page decoder carries its provenance.',
       ),
     z
-      .object({
+      .strictObject({
         kind: z
           .literal('release')
           .describe('Published edition record; no historical tariff lookup promise.'),
-        name: z.string().describe('Published release identifier.'),
-        description: z.string().nullable().optional().describe('Published description.'),
-        title: z.string().nullable().optional().describe('Published title.'),
-        status: z.string().nullable().optional().describe('Published status.'),
-        releaseStartDate: z
-          .string()
-          .nullable()
-          .optional()
-          .describe('Published start-date source string.'),
-        releaseEndDate: z
-          .string()
-          .nullable()
-          .optional()
-          .describe('Published end-date source string.'),
-        date: z.string().nullable().optional().describe('Published date source string.'),
-        target: z.string().nullable().optional().describe('Published target source string.'),
-        sourceUrl: z.string().describe('Official edition metadata endpoint.'),
+        ...releaseMetadataSchema.shape,
       })
-      .catchall(z.json().optional())
-      .describe('One published edition with every available metadata field.'),
+      .describe('Published edition metadata from source.scheduleUrl.'),
   ])
   .describe('One record from the selected reference topic.');
-/** Provenance that applies to every spi or units record, carried once per page. */
-const decoderSchema = z
-  .object({
-    sourceEdition: z.string().describe('Verification edition of this decoder table.'),
-    citation: z
-      .string()
-      .describe('Official General Note 3 citation; units also identify every source in sources.'),
-    sourceUrl: z.string().describe('Edition-pinned General Note 3 PDF.'),
-    sources: z
-      .array(
-        z
-          .object({
-            citation: z.string().describe('Published note defining the cited symbols.'),
-            sourceEdition: z.string().describe('Reviewed edition of this note.'),
-            sourceUrl: z.string().describe('Official PDF for the reviewed edition.'),
-            verifiedEditions: z
-              .array(z.string())
-              .describe(
-                'Other editions checked against that note; equivalence is unknown for unlisted editions.',
-              ),
-          })
-          .describe('One independently verified source for quantity symbols.'),
-      )
-      .optional()
-      .describe('Sources cited by whole-symbol unit records.'),
-    conditionality: z
-      .string()
-      .optional()
-      .describe('Legal qualification conditions for every program; spi only.'),
-    qualificationNotice: z
-      .string()
-      .optional()
-      .describe('Program qualification remains unresolved for every symbol; spi only.'),
-  })
-  .describe('Shared provenance and qualification limits for every record on this page.');
+const reviewedSource = {
+  sourceEdition: z.string().describe('Verification edition of this decoder table.'),
+  citation: z
+    .string()
+    .describe('Official General Note 3 citation; units also identify every source in sources.'),
+  sourceUrl: z.string().describe('Edition-pinned General Note 3 PDF.'),
+};
+
+const decoderSchema = z.union([
+  z
+    .object({
+      sourceUrl: z.string().describe('Label source URL.'),
+      capturedAt: z.string().describe('Date the navigation labels were captured.'),
+      labelSource: z
+        .literal('published_application_navigation')
+        .describe('Label extraction provenance.'),
+      scheduleUrl: z.string().describe('Official tariff schedule.'),
+    })
+    .describe('Navigation labels for chapters and sections.'),
+  z
+    .object({
+      ...reviewedSource,
+      conditionality: z.string().describe('Legal qualification conditions for every program.'),
+      qualificationNotice: z
+        .string()
+        .describe('Program qualification remains unresolved for every symbol.'),
+    })
+    .describe('Special Program Indicator provenance and qualification limits.'),
+  z
+    .object({
+      ...reviewedSource,
+      sources: z
+        .array(
+          z
+            .object({
+              citation: z.string().describe('Published note defining the cited symbols.'),
+              sourceEdition: z.string().describe('Reviewed edition of this note.'),
+              sourceUrl: z.string().describe('Official PDF for the reviewed edition.'),
+              verifiedEditions: z
+                .array(z.string())
+                .describe(
+                  'Other editions checked against that note; equivalence is unknown for unlisted editions.',
+                ),
+            })
+            .describe('One independently verified source for quantity symbols.'),
+        )
+        .describe('Sources cited by whole-symbol unit records.'),
+    })
+    .describe('Quantity-unit provenance.'),
+]);
 
 /** Decode terms without presenting the bundled SPI table as current country eligibility. */
 export const listReferenceTool = tool('usitc_list_reference', {
@@ -143,7 +136,9 @@ export const listReferenceTool = tool('usitc_list_reference', {
       .describe('Requested decoder or metadata topic.'),
     decoder: decoderSchema
       .optional()
-      .describe('Present for spi and units: provenance shared by every record on the page.'),
+      .describe(
+        'Page provenance for chapters, spi and units. Omitted for identifiers and releases.',
+      ),
     items: z
       .array(referenceItemSchema)
       .describe('Complete topic-specific records selected for this page.'),

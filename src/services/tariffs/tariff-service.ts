@@ -14,7 +14,12 @@ import {
   normalizeCode,
   parseSpecialCell,
 } from '../reference/reference-service.js';
-import type { EditionResult, ReleaseRecord, RowsSnapshot } from '../usitc/types.js';
+import {
+  type EditionResult,
+  type ReleaseRecord,
+  type RowsSnapshot,
+  releaseMetadataSchema,
+} from '../usitc/types.js';
 import { nodeIdRelease, type UsitcService } from '../usitc/usitc-service.js';
 import {
   buildHeadingTree,
@@ -38,10 +43,11 @@ export type ReferenceTopic = 'identifiers' | 'spi' | 'chapters' | 'units' | 'rel
 type StaticReference =
   | ReturnType<typeof listIdentifierReferences>[number]
   | ReturnType<typeof listProgramReferences>['items'][number]
-  | ReturnType<typeof listChapterReferences>[number]
+  | ReturnType<typeof listChapterReferences>['items'][number]
   | ReturnType<typeof listQuantityUnits>['items'][number];
 /** Provenance shared by every record of a decoder table, stated once per page. */
 type ReferenceDecoder =
+  | ReturnType<typeof listChapterReferences>['decoder']
   | ReturnType<typeof listProgramReferences>['decoder']
   | ReturnType<typeof listQuantityUnits>['decoder'];
 type ReleaseSnapshot = EditionResult<ReleaseRecord[]> & {
@@ -296,7 +302,7 @@ export class TariffService {
         : topic === 'spi'
           ? listProgramReferences()
           : topic === 'chapters'
-            ? { items: listChapterReferences() }
+            ? listChapterReferences()
             : listQuantityUnits();
     const { decoder, items } = table;
     const digest = digestValue(table);
@@ -350,13 +356,8 @@ export class TariffService {
       };
       releases = snapshot;
     }
-    const items = snapshot.data.map((record) => ({
-      ...record,
-      kind: 'release' as const,
-      sourceUrl: 'https://hts.usitc.gov/reststop/releaseList',
-    }));
     const notice =
-      items.length === 0
+      snapshot.data.length === 0
         ? 'No entries were found for this topic in the published edition. Call usitc_list_reference with topic identifiers for available reference topics.'
         : undefined;
     return {
@@ -367,7 +368,7 @@ export class TariffService {
         edition: snapshot.release.name,
         digest: snapshot.digest,
         snapshotId: snapshot.snapshotId,
-        items,
+        items: snapshot.data,
         limit,
         cursor,
         expiresAt: snapshot.expiresAt,
@@ -376,7 +377,10 @@ export class TariffService {
           source: snapshot.source,
           notices: snapshot.notices,
           topic,
-          items: selected,
+          items: selected.map((record) => ({
+            kind: 'release' as const,
+            ...releaseMetadataSchema.parse(record),
+          })),
           page,
         }),
       }),

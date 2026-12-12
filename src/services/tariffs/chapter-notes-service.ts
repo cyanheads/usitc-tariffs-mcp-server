@@ -11,7 +11,9 @@ import { type ChapterNotePassage, parseChapterNoteDocument } from './chapter-not
 import { digestValue, type PageCursor, packPage, shortDigest } from './pagination.js';
 
 const TTL_MS = 15 * 60_000;
-const chapters = new Map(listChapterReferences().map((chapter) => [chapter.chapter, chapter]));
+const chapters = new Map(
+  listChapterReferences().items.map((chapter) => [chapter.chapter, chapter]),
+);
 const documents = ['section', 'chapter'] as const;
 type DocumentKind = (typeof documents)[number];
 type Document = {

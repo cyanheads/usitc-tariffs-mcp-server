@@ -4,19 +4,24 @@
  */
 import { z } from '@cyanheads/mcp-ts-core';
 
-/** Sparse metadata supplied by currentRelease and releaseList. */
-export const releaseRecordSchema = z
-  .object({
-    name: z.string().min(1),
-    description: z.string().nullable().optional(),
-    title: z.string().nullable().optional(),
-    status: z.string().nullable().optional(),
-    releaseStartDate: z.string().nullable().optional(),
-    releaseEndDate: z.string().nullable().optional(),
-    date: z.string().nullable().optional(),
-    target: z.string().nullable().optional(),
-  })
-  .catchall(z.json());
+/** Public edition fields. Parsing a raw release here strips application bookkeeping. */
+export const releaseMetadataSchema = z.object({
+  name: z.string().min(1).describe('Published release identifier.'),
+  description: z.string().nullable().optional().describe('Published description.'),
+  title: z.string().nullable().optional().describe('Published title.'),
+  status: z.string().nullable().optional().describe('Published status.'),
+  releaseStartDate: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Published start-date source string.'),
+  releaseEndDate: z.string().nullable().optional().describe('Published end-date source string.'),
+  date: z.string().nullable().optional().describe('Published date source string.'),
+  target: z.string().nullable().optional().describe('Published target source string.'),
+});
+
+/** Keep the complete currentRelease and releaseList records for source snapshot identity. */
+export const releaseRecordSchema = releaseMetadataSchema.catchall(z.json());
 
 /** Ordered export/search wire row; nullable fields retain their source meaning. */
 export const tariffRecordSchema = z

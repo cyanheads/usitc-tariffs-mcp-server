@@ -207,7 +207,7 @@ describe('reviewed reference facts', () => {
     });
   });
   it('publishes all 99 chapter navigation labels with reserved and source spelling intact', () => {
-    const chapters = listChapterReferences();
+    const { items: chapters, decoder } = listChapterReferences();
     expect(chapters.map((chapter) => chapter.chapter)).toEqual(
       Array.from({ length: 99 }, (_, index) => String(index + 1).padStart(2, '0')),
     );
@@ -219,6 +219,8 @@ describe('reviewed reference facts', () => {
     expect(chapters.filter((chapter) => chapter.reserved)).toHaveLength(1);
     expect(chapters.find((chapter) => chapter.chapter === '09')).toMatchObject({
       label: 'Coffee, tea, maté and spices',
+    });
+    expect(decoder).toMatchObject({
       labelSource: 'published_application_navigation',
       capturedAt: '2026-10-25',
     });
@@ -296,7 +298,7 @@ describe('Special clause interpretation', () => {
     'retains pinned provenance with unknown listing on edition mismatch for %s',
     (country) => {
       const parsed = parseSpecialCell('', country);
-      expect(assessCountry(parsed, country, '2026HTSRev24')).toMatchObject({
+      expect(assessCountry(parsed, country, '2026HTSRev25')).toMatchObject({
         decoderSourceEdition: '2026HTSRev21',
         editionMatches: false,
         column2Listing: {
@@ -312,7 +314,7 @@ describe('Special clause interpretation', () => {
     },
   );
   it('lists exactly the editions verified to carry the reviewed General Note 3 text', () => {
-    expect(verifiedEditions).toEqual(['2026HTSRev22', '2026HTSRev23']);
+    expect(verifiedEditions).toEqual(['2026HTSRev22', '2026HTSRev23', '2026HTSRev24']);
   });
   it('keeps every reviewed-edition assessment byte-identical', () => {
     const parsed = parseSpecialCell('Free (S, S+)', 'RU');
@@ -353,7 +355,7 @@ describe('Special clause interpretation', () => {
     });
   });
   it.each(
-    ['2026HTSRev22', '2026HTSRev23'].flatMap((edition) =>
+    ['2026HTSRev22', '2026HTSRev23', '2026HTSRev24'].flatMap((edition) =>
       [
         ['BY', 'listed'],
         ['CU', 'listed'],
@@ -391,7 +393,7 @@ describe('Special clause interpretation', () => {
       );
     },
   );
-  it.each(['2026HTSRev20', '2026HTSRev24', '2026htsrev23', ' 2026HTSRev23'])(
+  it.each(['2026HTSRev20', '2026HTSRev25', '2026htsrev23', ' 2026HTSRev23'])(
     'keeps an unverified or inexact edition name %j unknown',
     (edition) => {
       const parsed = parseSpecialCell('', 'RU');

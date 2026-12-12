@@ -77,7 +77,17 @@ beforeEach(async () => {
   rows = structuredClone(baseRows);
   edition = 'edition-A';
   releaseRecords = [
-    { name: 'edition-A', description: null, releaseStartDate: null, custom: { preserved: true } },
+    {
+      name: 'edition-A',
+      description: null,
+      releaseStartDate: null,
+      custom: { private: true },
+      id: { date: 1 },
+      creator: 'author',
+      time: '00:00',
+      mergedRevisions: [1, 2],
+      sourceUrl: 'https://example.org/',
+    },
     { name: 'edition-old', title: 'Old publication', target: 'archive' },
   ];
   requests = [];
@@ -116,7 +126,8 @@ describe('base tariff tool contracts', () => {
   it.each([
     ['2026HTSRev21', 'listed'],
     ['2026HTSRev23', 'listed'],
-    ['2026HTSRev24', 'unknown'],
+    ['2026HTSRev24', 'listed'],
+    ['2026HTSRev25', 'unknown'],
   ])('preserves GN3(b) listing and provenance on both surfaces for %s', async (release, status) => {
     edition = release;
     const response = await drive(
@@ -125,6 +136,11 @@ describe('base tariff tool contracts', () => {
     assertTwin(response);
     expect(tools.duty.output.parse(response.structuredContent).countryAssessment).toMatchObject({
       countryCode: 'RU',
+      editionMatches: status !== 'unknown',
+      notice:
+        status === 'unknown'
+          ? expect.stringContaining('current edition differs')
+          : expect.stringContaining('membership'),
       column2Listing: {
         status,
         citation: 'General Note 3(b)',
@@ -588,6 +604,59 @@ describe('base tariff tool contracts', () => {
     expect(text(response)).toContain(`notice: ${JSON.stringify(noticeOf(response))}`);
   });
 
+  it('preserves distinct publication dates and sparse fields through release continuations', async () => {
+    releaseRecords = [
+      {
+        name: 'edition-A',
+        date: '12/01/2026',
+        target: '12/02/2026',
+        releaseStartDate: '12/03/2026',
+        releaseEndDate: null,
+      },
+      { name: 'previous', description: null, title: 'Previous', status: 'archive' },
+      { name: 'oldest' },
+    ];
+    let cursor: string | undefined;
+    for (const record of releaseRecords) {
+      const response = await drive(
+        runToolContract(tools.reference, { topic: 'releases', limit: 1, cursor }),
+      );
+      assertTwin(response);
+      const result = tools.reference.output.parse(response.structuredContent);
+      expect(result.page).toMatchObject({ total: 3, returned: 1 });
+      expect(result.items).toStrictEqual([{ kind: 'release', ...record }]);
+      expect(
+        tools.reference.output.safeParse({
+          ...result,
+          items: [{ ...result.items[0], unexpected: 'metadata' }],
+        }).success,
+      ).toBe(false);
+      cursor = result.page.nextCursor;
+    }
+    expect(cursor).toBeUndefined();
+  });
+
+  it.each(['chapters', 'releases'] as const)(
+    'rejects %s offsets beyond the collection',
+    async (topic) => {
+      const args = { topic, limit: 1 };
+      const first = await drive(runToolContract(tools.reference, args));
+      const { page } = tools.reference.output.parse(first.structuredContent);
+      const token = z
+        .record(z.string(), z.unknown())
+        .parse(JSON.parse(Buffer.from(page.nextCursor!, 'base64url').toString()));
+      const cursor = Buffer.from(JSON.stringify({ ...token, offset: page.total + 1 })).toString(
+        'base64url',
+      );
+      assertError(
+        await drive(runToolContract(tools.reference, { ...args, cursor })),
+        'invalid_cursor',
+        'Repeat usitc_list_reference without cursor for the desired topic.',
+        JsonRpcErrorCode.ValidationError,
+      );
+    },
+  );
+
   it.each(['identifiers', 'spi', 'chapters', 'units', 'releases'] as const)(
     'reference %s preserves typed fields and source provenance across every cursor',
     async (topic) => {
@@ -605,7 +674,8 @@ describe('base tariff tool contracts', () => {
           .passthrough()
           .parse(response.structuredContent);
         items.push(...raw.items);
-        if (topic === 'spi' || topic === 'units') decoders.push(raw.decoder);
+        if (topic === 'spi' || topic === 'units' || topic === 'chapters')
+          decoders.push(raw.decoder);
         else expect(raw).not.toHaveProperty('decoder');
         cursor = result.page.nextCursor;
         expect(items.length).toBeLessThan(200);
@@ -650,18 +720,26 @@ describe('base tariff tool contracts', () => {
               'Program identification does not establish origin qualification, product eligibility, quota status, program availability or the legally applicable rate.',
           });
       }
-      if (topic === 'chapters')
-        expect(items).toContainEqual(
-          expect.objectContaining({
-            chapter: '77',
-            reserved: true,
-            labelSource: 'published_application_navigation',
-            capturedAt: expect.any(String),
-            section: expect.any(String),
-            sectionLabel: expect.any(String),
-            scheduleUrl: expect.any(String),
-          }),
+      if (topic === 'chapters') {
+        expect(items.map((item) => item.chapter)).toEqual(
+          Array.from({ length: 99 }, (_, i) => String(i + 1).padStart(2, '0')),
         );
+        expect(
+          items.every(
+            (item) =>
+              Object.keys(item).join() === 'kind,chapter,label,section,sectionLabel,reserved',
+          ),
+        ).toBe(true);
+        expect(items[76]).toMatchObject({ chapter: '77', reserved: true, section: 'Section XV' });
+        expect(decoders).toHaveLength(50);
+        for (const decoder of decoders)
+          expect(decoder).toEqual({
+            labelSource: 'published_application_navigation',
+            capturedAt: '2026-10-25',
+            sourceUrl: 'https://hts.usitc.gov/main.05b4b9b929111922.js',
+            scheduleUrl: 'https://hts.usitc.gov/',
+          });
+      }
       if (topic === 'units') {
         expect(items).toContainEqual({
           kind: 'unit',
@@ -690,14 +768,14 @@ describe('base tariff tool contracts', () => {
                 citation: 'General Note 3(g)',
                 sourceEdition: '2026HTSRev21',
                 sourceUrl: generalNote3,
-                verifiedEditions: ['2026HTSRev22', '2026HTSRev23'],
+                verifiedEditions: ['2026HTSRev22', '2026HTSRev23', '2026HTSRev24'],
               },
               {
                 citation: 'General Statistical Note 4(d)',
                 sourceEdition: '2026HTSRev21',
                 sourceUrl:
                   'https://hts.usitc.gov/reststop/file?release=2026HTSRev21&filename=General%20Statistical%20Notes',
-                verifiedEditions: ['2026HTSRev22', '2026HTSRev23'],
+                verifiedEditions: ['2026HTSRev22', '2026HTSRev23', '2026HTSRev24'],
               },
             ],
           });
@@ -705,14 +783,16 @@ describe('base tariff tool contracts', () => {
       if (topic === 'releases')
         expect(items).toEqual([
           {
-            ...releaseRecords[0],
+            name: 'edition-A',
+            description: null,
+            releaseStartDate: null,
             kind: 'release',
-            sourceUrl: 'https://hts.usitc.gov/reststop/releaseList',
           },
           {
-            ...releaseRecords[1],
+            name: 'edition-old',
+            title: 'Old publication',
+            target: 'archive',
             kind: 'release',
-            sourceUrl: 'https://hts.usitc.gov/reststop/releaseList',
           },
         ]);
     },
@@ -1817,11 +1897,22 @@ describe('base tariff tool contracts', () => {
     );
     for (const cursor of [search.page.nextCursor, heading.page.nextCursor])
       expect(JSON.stringify(decode(cursor))).not.toMatch(/[0-9a-f]{64}/);
-    for (const topic of ['spi', 'releases'] as const) {
+    for (const topic of ['spi', 'chapters', 'releases'] as const) {
       const reference = tools.reference.output.parse(
         (await drive(runToolContract(tools.reference, { topic, limit: 1 }))).structuredContent,
       );
       const decoded = decode(reference.page.nextCursor);
+      if (topic === 'chapters') {
+        const { items, decoder } = tools.reference.output.parse(
+          (await drive(runToolContract(tools.reference, { topic, limit: 100 }))).structuredContent,
+        );
+        expect(decoded.digest).toBe(
+          createHash('sha256')
+            .update(JSON.stringify({ decoder, items }))
+            .digest('hex')
+            .slice(0, 16),
+        );
+      }
       expect(decoded).toMatchObject({
         argumentsDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
         digest: expect.stringMatching(/^[0-9a-f]{16}$/),

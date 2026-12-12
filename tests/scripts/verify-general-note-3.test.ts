@@ -228,17 +228,17 @@ describe('verifyGeneralNote3', () => {
   it('compares the live current edition, paced, and prints the entry to add on a match', async () => {
     const run = harness(
       {
-        [currentReleaseUrl]: () => Response.json({ name: '2026HTSRev24' }),
+        [currentReleaseUrl]: () => Response.json({ name: '2026HTSRev25' }),
         [reviewedUrl]: () => pdfResponse('reviewed'),
-        [generalNote3PdfUrl('2026HTSRev24')]: () => pdfResponse('target'),
+        [generalNote3PdfUrl('2026HTSRev25')]: () => pdfResponse('target'),
       },
-      { '%PDF-1.7 reviewed': extraction(header(21)), '%PDF-1.7 target': extraction(header(24)) },
+      { '%PDF-1.7 reviewed': extraction(header(21)), '%PDF-1.7 target': extraction(header(25)) },
     );
     await expect(verifyGeneralNote3(undefined, run.dependencies)).resolves.toEqual({
       exitCode: 0,
       lines: [
-        `General Note 3 in 2026HTSRev24 matches the reviewed 2026HTSRev21 text (${strippedPages.length} body lines compared).`,
-        "Add to verifiedEditions in src/services/reference/program-data.ts: '2026HTSRev24'",
+        `General Note 3 in 2026HTSRev25 matches the reviewed 2026HTSRev21 text (${strippedPages.length} body lines compared).`,
+        "Add to verifiedEditions in src/services/reference/program-data.ts: '2026HTSRev25'",
       ],
     });
     expect(run.events).toEqual([
@@ -246,7 +246,7 @@ describe('verifyGeneralNote3', () => {
       'wait 1000',
       `fetch ${reviewedUrl}`,
       'wait 1000',
-      `fetch ${generalNote3PdfUrl('2026HTSRev24')}`,
+      `fetch ${generalNote3PdfUrl('2026HTSRev25')}`,
     ]);
     expect(run.inits).toHaveLength(3);
     for (const init of run.inits)
