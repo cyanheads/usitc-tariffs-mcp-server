@@ -81,7 +81,7 @@ The U.S. Harmonized Tariff Schedule from the [USITC](https://hts.usitc.gov/). Se
 - For a base commodity, supply an exact eight- or ten-digit `code` and optionally `countryCode`. Choose the default `candidates` view, `evidence` with a returned `candidateCode`, or `unmapped`. `limit` defaults to 10 (including passage fragments), at most 100 per page.
 - `coverage.status` is always `partial`. The first candidates page gives the supported grammar and totals. `coverage.unmappedEvidenceCount` counts commodity matches without a safe heading link. Several matches can share a passage. Follow `coverage.unmappedFollowUp` and read each distinct matching `noteId` once. The `unmapped` view lists matches first, then the `unscopedCompilerNoticeCount` notices with no established product match. Its page total covers both groups. An empty candidate list never establishes clearance.
 - A code in an eight-digit heading’s own description yields `heading_description` evidence. Follow it to `usitc_get_heading`. A description match alone establishes neither inclusion nor current applicability. Check the candidate’s compiler notices, including the Subchapter II expiry where verified. Candidate `legalStatus` remains `not_determined`.
-- Check `notices` for an edition warning. If Subchapter II and III membership is unverified, the index leaves their code-free compiler notices in the base commodity’s `unmapped` view. A missing expiry on a candidate does not mean its rate is in force.
+- Check `notices` for an edition warning. Subchapter II and III membership are verified independently; for any unverified subchapter, the index leaves its code-free compiler notices in the base commodity’s `unmapped` view and warns only for the unverified subchapter(s). A missing expiry on a candidate does not mean its rate is in force.
 - Explicit “following” clauses can link directly owned numbered code lists to their governing heading, with separate passage follow-ups. Descriptive items remain qualified context. A co-mention is an exception only when the operative clause governs the matched code. Country labels use reviewed single-country China or Canada wording, including repeated matching scope in positive linking clauses. An opening exception that names only other Chapter 99 headings can leave country scope recognizable. Other exceptions, conditions and conflicting scopes remain unknown. Unknown and different-country candidates remain visible.
 - For an eight-digit Chapter 99 heading, omit country and candidate selectors. The `passages` view lists exact mentions and both ends of parsed links first, including references to headings outside the current export. Published headings also return chapter notes and any verified subchapter notices. Check `roles` before treating a passage as evidence about that heading.
 - Follow returned `nextCall` and evidence `followUp` objects. For passages, supply `noteId` and optional `noteCursor` with the original code/country selectors, omitting `view`, `candidateCode`, and collection `cursor`; concatenate all `notesPage.fragments` across pages and inspect governing context.
@@ -145,7 +145,7 @@ No API key is required. For Docker or a source build, see [Running the server](#
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `USITC_USER_AGENT` | Optional User-Agent for requests to `hts.usitc.gov`, including the maintainer edition checks. | Runtime default when unset or blank |
+| `USITC_USER_AGENT` | Optional User-Agent override for requests to `hts.usitc.gov`, including the maintainer edition checks (e.g., `my-org-hts-research/1.0 (+https://example.com)`). | `usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_HOST` | HTTP bind address. | `127.0.0.1` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |
@@ -158,7 +158,7 @@ No API key is required. For Docker or a source build, see [Running the server](#
 | `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
 | `MCP_USAGE_REPORTING` | **Off by default.** Set to `true` to opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
-USITC can refuse a runtime’s default User-Agent with HTTP 403. If that happens, set `USITC_USER_AGENT` to an identifier USITC accepts for your client, then restart the server. For Docker, pass the exported value with `-e USITC_USER_AGENT`. See [`.env.example`](./.env.example) for configuration.
+When `USITC_USER_AGENT` is unset or blank, the server and edition checks send `usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)` using the package version. Set `USITC_USER_AGENT` to a custom single-line HTTP header value (for example, `my-org-hts-research/1.0 (+https://example.com)`) to override it, then restart the server. For Docker, pass the exported value with `-e USITC_USER_AGENT`. See [`.env.example`](./.env.example) for configuration.
 
 ### Usage reports
 

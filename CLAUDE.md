@@ -55,9 +55,9 @@ Six read-only tools are registered in `src/index.ts`, and the published `skills/
 
 At caller ingress, canonicalize supported bare, dotted, hyphenated and space-separated HTS identifiers. Keep strict published-row and Chapter 99 passage token syntax separate. Omit top-level null values under `sourceFields` and a null `addiitionalDuties`, preserving mapped nulls and retained nested values. Duty lookup only supplies `chapter99Pointers` for a found base commodity outside Chapter 99.
 
-Verify both Chapter 99 schedules with `scripts/verify-chapter99.ts` before adding an edition to `verifiedChapter99Editions`. Use exact published heading membership. For other editions, preserve the unscoped notices and warn on every indexed page.
+Verify Chapter 99 Subchapter II and III schedules independently with `scripts/verify-chapter99.ts` before adding an edition to `verifiedChapter99SubchapterIIEditions` or `verifiedChapter99SubchapterIIIEditions`. Use exact published heading membership. For any unverified subchapter, preserve its unscoped notices in `unmapped` and warn only for the unverified subchapter(s) on every indexed page.
 
-The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. Optional `USITC_USER_AGENT` sets the request header for the server and edition checks. Leave it blank for the runtime default. No upstream credentials are required. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title. npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
+The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. Unset or blank `USITC_USER_AGENT` sends the built-in default `usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)` (version from `package.json`) for the server and edition checks; setting `USITC_USER_AGENT` overrides it with a single-line header value (e.g., `my-org-hts-research/1.0 (+https://example.com)`). No upstream credentials are required. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title. npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
 
 ## Patterns
 
