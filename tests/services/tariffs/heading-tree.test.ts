@@ -11,17 +11,18 @@ import {
 import { baseRows, normalizedRows } from '../../fixtures/tariffs/base-rows.js';
 
 describe('published heading hierarchy', () => {
-  it('bounds source title scanning across malformed delimiters, overlapping prefixes and line breaks', () => {
-    const next = normalizedRows([{ htsno: '3901', indent: '0', description: 'Root' }])[0]!;
-    const marker = normalizedRows([{ superior: 'true', indent: '2', description: '' }])[0]!;
-    for (const form of [
-      (size: number) => 'I'.repeat(size),
-      (size: number) => 'I.'.repeat(size / 2),
-      (size: number) => 'I. '.repeat(Math.ceil(size / 3)),
-      (size: number) => `I.${' '.repeat(size)}\n `,
-      (size: number) => `I.${' \n'.repeat(size / 2)}`,
-      (size: number) => `I. ${'A'.repeat(size)}\n `,
-    ]) {
+  it.each([
+    ['missing delimiter', (size: number) => 'I'.repeat(size)],
+    ['repeated delimiter', (size: number) => 'I.'.repeat(size / 2)],
+    ['overlapping prefixes', (size: number) => 'I. '.repeat(Math.ceil(size / 3))],
+    ['whitespace before a line break', (size: number) => `I.${' '.repeat(size)}\n `],
+    ['repeated line breaks', (size: number) => `I.${' \n'.repeat(size / 2)}`],
+    ['line break after the title', (size: number) => `I. ${'A'.repeat(size)}\n `],
+  ] as const)(
+    'bounds source title scanning with %s',
+    (_shape, form) => {
+      const next = normalizedRows([{ htsno: '3901', indent: '0', description: 'Root' }])[0]!;
+      const marker = normalizedRows([{ superior: 'true', indent: '2', description: '' }])[0]!;
       const measurements: number[] = [];
       for (const size of [5_000, 20_000, 80_000, 320_000]) {
         const row = { ...marker, description: form(size) };
@@ -35,8 +36,10 @@ describe('published heading hierarchy', () => {
         measurements.push(cpuUs);
       }
       expect(measurements[3]! / Math.max(measurements[0]!, 1)).toBeLessThan(256);
-    }
-  });
+      // Vitest can only check wall time after this synchronous scan. Each size has its own CPU bound.
+    },
+    0,
+  );
   it.each([
     ['28', 'I. CHEMICAL ELEMENTS', '2801', '1'],
     ['29', 'XIII. OTHER ORGANIC COMPOUNDS', '2940.00', '1'],
