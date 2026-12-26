@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.4.1](changelog/0.4.x/0.4.1.md) — 2026-12-26
+
+Chapter 99 results warn when an edition’s subchapter notices can’t be assigned to headings.
+
 ## [0.4.0](changelog/0.4.x/0.4.0.md) — 2026-12-12 · ⚠️ Breaking
 
 Chapter 99 searches now find commodities named in heading descriptions and count unscoped compiler notices separately.
