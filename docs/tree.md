@@ -1,6 +1,6 @@
 # usitc-tariffs-mcp-server - Directory Structure
 
-Generated on: 2026-12-12 17:55:32
+Generated on: 2026-12-26 14:32:12
 
 ```text
 usitc-tariffs-mcp-server/
@@ -138,7 +138,9 @@ usitc-tariffs-mcp-server/
 │   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── tree.ts
+│   ├── verify-chapter99.ts
 │   ├── verify-general-note-3.ts
+│   ├── verify-pdfs.ts
 │   └── verify-statistical-notes.ts
 ├── skills/
 │   └── usitc-tariffs-guide/
@@ -181,6 +183,7 @@ usitc-tariffs-mcp-server/
 │   │   │   └── tariff-service.ts
 │   │   └── usitc/
 │   │       ├── types.ts
+│   │       ├── user-agent.ts
 │   │       └── usitc-service.ts
 │   └── index.ts
 ├── tests/
@@ -202,6 +205,7 @@ usitc-tariffs-mcp-server/
 │   ├── resources/
 │   ├── scripts/
 │   │   ├── clean-mcpb.test.ts
+│   │   ├── verify-chapter99.test.ts
 │   │   └── verify-general-note-3.test.ts
 │   ├── services/
 │   │   ├── chapter99/
@@ -214,6 +218,7 @@ usitc-tariffs-mcp-server/
 │   │   │   ├── pagination.test.ts
 │   │   │   └── reply-node.test.ts
 │   │   └── usitc/
+│   │       ├── user-agent.test.ts
 │   │       └── usitc-service.test.ts
 │   ├── skills/
 │   │   └── published-skills.test.ts
@@ -243,6 +248,7 @@ usitc-tariffs-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

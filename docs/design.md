@@ -266,9 +266,11 @@ Before a release, run `bun run scripts/verify-general-note-3.ts [edition]` (defa
 
 Run `bun run scripts/verify-statistical-notes.ts [edition]` independently to check the complete General Statistical Notes text. The same response, extraction and comparison rules apply. Record matching editions in `verifiedStatisticalEditions`.
 
+Run `bun run scripts/verify-chapter99.ts [edition]` to compare both Subchapter II and III schedules with `2026HTSRev24`. Add an edition to `verifiedChapter99Editions` only if both texts match after removing the running headers. A changed schedule needs a fresh review of the headings against the rate export. This check runs outside the request path so a lookup never waits for PDF downloads. Until the edition is verified, each indexed page warns about membership and the base commodity’s `unmapped` view retains the unscoped compiler notices.
+
 ## Config
 
-No server-specific environment variables. Source origin, request allowlist and operational cache/pacing constants belong to the implementation, not user-facing options. Framework transport/auth/logging variables remain available. No upstream key, user email, persistent storage provider or external-model configuration is required.
+`USITC_USER_AGENT` optionally sets the User-Agent on every USITC request from the server and the edition checks. Blank values preserve the runtime default. USITC can filter on that header, so HTTP 403 points operators to the setting without assuming the cause or retrying the request. Source origin, request allowlist, pacing and cache limits remain fixed. Framework transport, authentication and logging settings remain available. No upstream key, user email, persistent storage provider or external-model configuration is required.
 
 ## Server Instructions
 

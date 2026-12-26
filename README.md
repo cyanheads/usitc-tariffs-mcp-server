@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.4.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/usitc-tariffs-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/usitc-tariffs-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/usitc-tariffs-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.4.0-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/usitc-tariffs-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/usitc-tariffs-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/usitc-tariffs-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -81,6 +81,7 @@ The U.S. Harmonized Tariff Schedule from the [USITC](https://hts.usitc.gov/). Se
 - For a base commodity, supply an exact eight- or ten-digit `code` and optionally `countryCode`. Choose the default `candidates` view, `evidence` with a returned `candidateCode`, or `unmapped`. `limit` defaults to 10 (including passage fragments), at most 100 per page.
 - `coverage.status` is always `partial`. The first candidates page gives the supported grammar and totals. `coverage.unmappedEvidenceCount` counts commodity matches without a safe heading link. Several matches can share a passage. Follow `coverage.unmappedFollowUp` and read each distinct matching `noteId` once. The `unmapped` view lists matches first, then the `unscopedCompilerNoticeCount` notices with no established product match. Its page total covers both groups. An empty candidate list never establishes clearance.
 - A code in an eight-digit heading’s own description yields `heading_description` evidence. Follow it to `usitc_get_heading`. A description match alone establishes neither inclusion nor current applicability. Check the candidate’s compiler notices, including the Subchapter II expiry where verified. Candidate `legalStatus` remains `not_determined`.
+- Check `notices` for an edition warning. If Subchapter II and III membership is unverified, the index leaves their code-free compiler notices in the base commodity’s `unmapped` view. A missing expiry on a candidate does not mean its rate is in force.
 - Explicit “following” clauses can link directly owned numbered code lists to their governing heading, with separate passage follow-ups. Descriptive items remain qualified context. A co-mention is an exception only when the operative clause governs the matched code. Country labels use reviewed single-country China or Canada wording, including repeated matching scope in positive linking clauses. An opening exception that names only other Chapter 99 headings can leave country scope recognizable. Other exceptions, conditions and conflicting scopes remain unknown. Unknown and different-country candidates remain visible.
 - For an eight-digit Chapter 99 heading, omit country and candidate selectors. The `passages` view lists exact mentions and both ends of parsed links first, including references to headings outside the current export. Published headings also return chapter notes and any verified subchapter notices. Check `roles` before treating a passage as evidence about that heading.
 - Follow returned `nextCall` and evidence `followUp` objects. For passages, supply `noteId` and optional `noteCursor` with the original code/country selectors, omitting `view`, `candidateCode`, and collection `cursor`; concatenate all `notesPage.fragments` across pages and inspect governing context.
@@ -144,6 +145,7 @@ No API key is required. For Docker or a source build, see [Running the server](#
 
 | Variable | Description | Default |
 |:---|:---|:---|
+| `USITC_USER_AGENT` | Optional User-Agent for requests to `hts.usitc.gov`, including the maintainer edition checks. | Runtime default when unset or blank |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_HOST` | HTTP bind address. | `127.0.0.1` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |
@@ -156,7 +158,7 @@ No API key is required. For Docker or a source build, see [Running the server](#
 | `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
 | `MCP_USAGE_REPORTING` | **Off by default.** Set to `true` to opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
-No server-specific environment variables are required. See [`.env.example`](./.env.example) for common framework overrides.
+USITC can refuse a runtime’s default User-Agent with HTTP 403. If that happens, set `USITC_USER_AGENT` to an identifier USITC accepts for your client, then restart the server. For Docker, pass the exported value with `-e USITC_USER_AGENT`. See [`.env.example`](./.env.example) for configuration.
 
 ### Usage reports
 

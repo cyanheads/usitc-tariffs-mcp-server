@@ -2,9 +2,9 @@
 
 **Server:** @cyanheads/usitc-tariffs-mcp-server
 **Version:** 0.4.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -55,7 +55,9 @@ Six read-only tools are registered in `src/index.ts`, and the published `skills/
 
 At caller ingress, canonicalize supported bare, dotted, hyphenated and space-separated HTS identifiers. Keep strict published-row and Chapter 99 passage token syntax separate. Omit top-level null values under `sourceFields` and a null `addiitionalDuties`, preserving mapped nulls and retained nested values. Duty lookup only supplies `chapter99Pointers` for a found base commodity outside Chapter 99.
 
-No server-specific environment variables or upstream credentials are required. The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title; npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
+Verify both Chapter 99 schedules with `scripts/verify-chapter99.ts` before adding an edition to `verifiedChapter99Editions`. Use exact published heading membership. For other editions, preserve the unscoped notices and warn on every indexed page.
+
+The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. Optional `USITC_USER_AGENT` sets the request header for the server and edition checks. Leave it blank for the runtime default. No upstream credentials are required. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title. npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
 
 ## Patterns
 
@@ -204,7 +206,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run build` | Compile TypeScript |
 | `bun run rebuild` | Clean + build |
 | `bun run clean` | Remove build artifacts |
-| `bun run devcheck` | Lint + format + typecheck + security + changelog sync |
+| `bun run devcheck` | Lint, format, typecheck source, tests and scripts (`tsconfig.scripts.json`), check security and changelog sync |
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
