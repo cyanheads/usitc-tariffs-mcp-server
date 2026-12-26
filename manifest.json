@@ -19,7 +19,8 @@
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
-        "NODE_ENV": "production"
+        "NODE_ENV": "production",
+        "USITC_USER_AGENT": "${user_config.user_agent}"
       }
     }
   },
@@ -28,5 +29,13 @@
   },
   "tools_generated": true,
   "prompts_generated": true,
-  "user_config": {}
+  "user_config": {
+    "user_agent": {
+      "type": "string",
+      "title": "USITC User-Agent",
+      "description": "User-Agent sent to hts.usitc.gov. Leave blank to use the runtime default.",
+      "required": false,
+      "default": ""
+    }
+  }
 }

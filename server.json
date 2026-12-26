@@ -22,6 +22,12 @@
       "version": "0.4.0",
       "environmentVariables": [
         {
+          "name": "USITC_USER_AGENT",
+          "description": "User-Agent sent to hts.usitc.gov. Leave blank to use the runtime default.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -40,6 +46,12 @@
       "runtimeHint": "npx",
       "version": "0.4.0",
       "environmentVariables": [
+        {
+          "name": "USITC_USER_AGENT",
+          "description": "User-Agent sent to hts.usitc.gov. Leave blank to use the runtime default.",
+          "format": "string",
+          "isRequired": false
+        },
         {
           "name": "MCP_TRANSPORT_TYPE",
           "description": "Selects the HTTP transport.",

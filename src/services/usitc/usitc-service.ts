@@ -31,6 +31,7 @@ import {
   type TariffRow,
   tariffRecordSchema,
 } from './types.js';
+import { USITC_FORBIDDEN_HINT, usitcUserAgent } from './user-agent.js';
 
 const ORIGIN = 'https://hts.usitc.gov';
 const OPERATION_MS = 45_000;
@@ -234,6 +235,7 @@ function normalizeRow(
 
 /** One process service; all instances still share the same upstream request pacer. */
 export class UsitcService {
+  private readonly userAgent = usitcUserAgent();
   private readonly fetch: NonNullable<UsitcDependencies['fetch']>;
   private readonly now: () => number;
   private metadata: Metadata | undefined;
@@ -606,6 +608,7 @@ export class UsitcService {
                 redirect: 'manual',
                 headers: {
                   Accept: html ? 'text/plain, text/html' : 'application/json',
+                  ...(this.userAgent && { 'User-Agent': this.userAgent }),
                 },
               });
               if (!response.ok) {
@@ -617,6 +620,7 @@ export class UsitcService {
                   data: {
                     retryable: RETRY_STATUSES.has(response.status),
                     endpoint: request.endpoint,
+                    ...(response.status === 403 && { recovery: { hint: USITC_FORBIDDEN_HINT } }),
                   },
                 });
                 await response.body?.cancel();

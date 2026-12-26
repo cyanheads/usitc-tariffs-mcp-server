@@ -12,12 +12,22 @@
   "repository": "https://github.com/cyanheads/usitc-tariffs-mcp-server",
   "license": "Apache-2.0",
   "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "bun", "stdio", "streamable-http", "cyanheads", "usitc", "htsus", "tariffs", "customs", "trade", "harmonized-tariff-schedule", "hts", "duty-rates"],
+  "userConfig": {
+    "user_agent": {
+      "type": "string",
+      "title": "USITC User-Agent",
+      "description": "User-Agent sent to hts.usitc.gov. Leave blank to use the runtime default.",
+      "required": false,
+      "default": ""
+    }
+  },
   "mcpServers": {
     "usitc-tariffs-mcp-server": {
       "command": "npx",
       "args": ["-y", "@cyanheads/usitc-tariffs-mcp-server"],
       "env": {
-        "MCP_TRANSPORT_TYPE": "stdio"
+        "MCP_TRANSPORT_TYPE": "stdio",
+        "USITC_USER_AGENT": "${user_config.user_agent}"
       }
     }
   }
