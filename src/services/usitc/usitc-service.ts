@@ -608,7 +608,7 @@ export class UsitcService {
                 redirect: 'manual',
                 headers: {
                   Accept: html ? 'text/plain, text/html' : 'application/json',
-                  ...(this.userAgent && { 'User-Agent': this.userAgent }),
+                  'User-Agent': this.userAgent,
                 },
               });
               if (!response.ok) {
