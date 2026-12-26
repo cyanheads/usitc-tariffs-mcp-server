@@ -4,20 +4,26 @@
  */
 import type { NotePassage } from './chapter99-index.js';
 
-/** Source of the reviewed heading sets below. */
-export const chapter99SourceEdition = '2026HTSRev24';
+/** Source of the reviewed Subchapter II heading set below. */
+export const chapter99SubchapterIISourceEdition = '2026HTSRev24';
 
-/** Add an edition only after scripts/verify-chapter99.ts matches both complete schedules. */
-export const verifiedChapter99Editions: readonly string[] = [];
+/** Add an edition only after scripts/verify-chapter99.ts matches the complete Chapter 99_II schedule. */
+export const verifiedChapter99SubchapterIIEditions: readonly string[] = [];
+
+/** Source of the reviewed Subchapter III heading set below. */
+export const chapter99SubchapterIIISourceEdition = '2026HTSRev24';
+
+/** Add an edition only after scripts/verify-chapter99.ts matches the complete Chapter 99_III schedule. */
+export const verifiedChapter99SubchapterIIIEditions: readonly string[] = [];
 
 /**
  * Inclusive runs of the last four digits in the heading columns of USITC Chapter 99_II
  * and Chapter 99_III, release 2026HTSRev24. To review a later edition, compare the
- * complete eight-digit sets from the two schedules (1,655 and 651 here) with exportList.
+ * complete eight-digit sets from the changed schedule (1,655 and 651 here) with exportList.
  * The export alone lacks subchapter markers. Gaps in either source stay unassigned.
  */
-const reviewed = new Map<string, string>();
-function register(subchapter: string, prefix: string, runs: string) {
+const reviewed = new Map<string, 'II' | 'III'>();
+function register(subchapter: 'II' | 'III', prefix: string, runs: string) {
   for (const run of runs.split(/\s+/)) {
     const start = Number(run.slice(0, 4));
     const end = Number(run.slice(-4));
@@ -47,22 +53,26 @@ register(
 9210 9280 9401-9407 9431-9433 9440-9445 9450-9455 9460-9469 9601-9603`,
 );
 
-/** Only published headings can make a code-free subchapter notice reachable. */
+/** Only published headings in a verified subchapter can make its code-free notices reachable. */
 export function chapter99Context(
   release: string,
   headings: ReadonlySet<string>,
   passages: readonly NotePassage[],
 ) {
-  const subchapters = new Map<string, string>();
-  const verified =
-    release === chapter99SourceEdition || verifiedChapter99Editions.includes(release);
-  if (verified) {
-    for (const heading of headings) {
-      const subchapter = reviewed.get(heading);
-      if (subchapter) subchapters.set(heading, subchapter);
-    }
+  const verified = {
+    II:
+      release === chapter99SubchapterIISourceEdition ||
+      verifiedChapter99SubchapterIIEditions.includes(release),
+    III:
+      release === chapter99SubchapterIIISourceEdition ||
+      verifiedChapter99SubchapterIIIEditions.includes(release),
+  };
+  const subchapters = new Map<string, 'II' | 'III'>();
+  for (const heading of headings) {
+    const subchapter = reviewed.get(heading);
+    if (subchapter && verified[subchapter]) subchapters.set(heading, subchapter);
   }
-  const reachable = new Set(subchapters.values());
+  const reachable: ReadonlySet<string> = new Set(subchapters.values());
   const unscoped: NotePassage[] = [];
   const notices = new Set<string>();
   const expiry: NotePassage[] = [];

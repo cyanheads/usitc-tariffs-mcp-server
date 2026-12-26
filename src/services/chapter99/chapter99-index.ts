@@ -199,6 +199,18 @@ function withoutCompilerNotices(text: string): string {
   return result + text.slice(cursor);
 }
 
+function unverifiedSubchapterLimitation(
+  release: string,
+  verified: { II: boolean; III: boolean },
+): string | undefined {
+  if (verified.II && verified.III) return undefined;
+  if (!verified.II && !verified.III)
+    return `Subchapter II and III membership is unverified for ${release}. Candidates and heading passages omit code-free subchapter notices, including any expiry. Use view "unmapped" with a published base commodity code to read unscoped compiler notices.`;
+  if (!verified.II)
+    return `Subchapter II membership is unverified for ${release}. Candidates and heading passages omit code-free Subchapter II notices, including any expiry. Use view "unmapped" with a published base commodity code to read unscoped compiler notices.`;
+  return `Subchapter III membership is unverified for ${release}. Heading passages omit code-free Subchapter III notices. Use view "unmapped" with a published base commodity code to read unscoped compiler notices.`;
+}
+
 function key(passage: Pick<NotePassage, 'subchapter' | 'noteNumber' | 'subdivision'>): string {
   return `${passage.subchapter ?? 'chapter'}:${passage.noteNumber ?? '?'}:${passage.subdivision ?? ''}`;
 }
@@ -511,6 +523,7 @@ export function buildChapter99Index(
     }
   }
   const context = chapter99Context(source.release, headings, passages);
+  const unverifiedWarning = unverifiedSubchapterLimitation(source.release, context.verified);
   return {
     ...source,
     byId: new Map(passages.map((passage) => [passage.noteId, passage])),
@@ -533,11 +546,7 @@ export function buildChapter99Index(
       ).length,
       ambiguousBlocks: passages.filter((passage) => passage.locatorStatus === 'ambiguous').length,
       limitations: [
-        ...(context.verified
-          ? []
-          : [
-              `Subchapter II and III membership is unverified for ${source.release}. Candidates and heading passages omit code-free subchapter notices, including any expiry. Use view "unmapped" with a published base commodity code to read unscoped compiler notices.`,
-            ]),
+        ...(unverifiedWarning ? [unverifiedWarning] : []),
         'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
         'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
         'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',

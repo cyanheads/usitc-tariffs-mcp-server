@@ -15,12 +15,15 @@ const ORIGIN = 'https://hts.usitc.gov';
 const REQUEST_GAP_MS = 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/** Whether a PDF being validated is the reviewed baseline or the target edition. */
+export type ReviewRole = 'reviewed' | 'target';
+
 /** One provenance decision covers every document in this list together. */
 export interface Review {
   documents: readonly {
     name: string;
     url: (edition: string) => string;
-    validatePage?: (body: string[], page: number, count: number) => void;
+    validatePage?: (body: string[], page: number, count: number, role: ReviewRole) => void;
   }[];
   edition: string;
   editionField: string;
@@ -60,6 +63,7 @@ export function stripRunningHeaders(
   text: string,
   edition: string,
   validatePage?: Review['documents'][number]['validatePage'],
+  role: ReviewRole = 'reviewed',
 ): string[] {
   const pages = text.split('\f');
   if (pages.at(-1) === '') pages.pop();
@@ -82,7 +86,7 @@ export function stripRunningHeaders(
       !body.some((line) => line.trim() && line !== 'Annotated for Statistical Reporting Purposes')
     )
       throw new VerificationError(`Page ${index + 1} of ${edition} has no body text.`);
-    validatePage?.(body, index + 1, pages.length);
+    validatePage?.(body, index + 1, pages.length, role);
     return body;
   });
 }
@@ -164,21 +168,23 @@ export async function extractWithPdftotext(pdf: Uint8Array): Promise<string> {
 }
 
 /**
- * Compare complete PDF bodies in a single paced run. Never suggest coverage for
- * a subset of a review or for a moving current release.
+ * Compare one or more independent reviews in a single paced run, sharing one pre/post
+ * currentRelease check. Each review reports its own match or diff independently, and
+ * exitCode is 0 only when every review matches.
  */
-export async function verifyPdfs(
-  review: Review,
+export async function verifyReviews(
+  reviews: readonly Review[],
   target: string | undefined,
   dependencies: VerifyDependencies,
 ): Promise<VerifyResult> {
+  if (reviews.length === 0) throw new VerificationError('At least one review is required.');
   const userAgent = usitcUserAgent();
   let first = true;
   async function get(url: string) {
     if (!first) await dependencies.wait(REQUEST_GAP_MS);
     first = false;
     return dependencies.fetch(url, {
-      ...(userAgent && { headers: { 'User-Agent': userAgent } }),
+      headers: { 'User-Agent': userAgent },
       redirect: 'manual',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -189,32 +195,44 @@ export async function verifyPdfs(
     return releaseRecordSchema.parse(await response.json()).name;
   }
   const edition = target ?? (await currentRelease());
-  const matches: string[] = [];
-  const differences: string[] = [];
-  for (const { name, url, validatePage } of review.documents) {
-    const reviewedPdf = await readPdf(await get(url(review.edition)), review.edition, name);
-    const targetPdf = await readPdf(await get(url(edition)), edition, name);
-    const reviewed = stripRunningHeaders(
-      await dependencies.extract(reviewedPdf),
-      review.edition,
-      validatePage,
-    );
-    const current = stripRunningHeaders(
-      await dependencies.extract(targetPdf),
-      edition,
-      validatePage,
-    );
-    const diff = diffLines(reviewed, current);
-    if (diff.length) {
-      differences.push(
-        `${name} in ${edition} differs from the reviewed ${review.edition} text; review it before adding the edition to ${review.verifiedField}.`,
-        `--- ${review.edition}`,
-        `+++ ${edition}`,
-      );
-      for (const line of diff) differences.push(line);
+  const lines: string[] = [];
+  let anyDifference = false;
+  for (const review of reviews) {
+    const matches: string[] = [];
+    const differences: string[] = [];
+    const sameEdition = edition === review.edition;
+    for (const { name, url, validatePage } of review.documents) {
+      const reviewedPdf = await readPdf(await get(url(review.edition)), review.edition, name);
+      const targetPdf = sameEdition
+        ? reviewedPdf
+        : await readPdf(await get(url(edition)), edition, name);
+      const reviewedText = await dependencies.extract(reviewedPdf);
+      const targetText = sameEdition ? reviewedText : await dependencies.extract(targetPdf);
+      const reviewed = stripRunningHeaders(reviewedText, review.edition, validatePage, 'reviewed');
+      const current = stripRunningHeaders(targetText, edition, validatePage, 'target');
+      const diff = diffLines(reviewed, current);
+      if (diff.length) {
+        differences.push(
+          `${name} in ${edition} differs from the reviewed ${review.edition} text; review it before adding the edition to ${review.verifiedField}.`,
+          `--- ${review.edition}`,
+          `+++ ${edition}`,
+        );
+        for (const line of diff) differences.push(line);
+      } else {
+        matches.push(
+          `${name} in ${edition} matches the reviewed ${review.edition} text (${current.length} body lines compared).`,
+        );
+      }
+    }
+    if (differences.length) {
+      anyDifference = true;
+      for (const line of differences) lines.push(line);
     } else {
-      matches.push(
-        `${name} in ${edition} matches the reviewed ${review.edition} text (${current.length} body lines compared).`,
+      for (const line of matches) lines.push(line);
+      lines.push(
+        sameEdition || review.editions.includes(edition)
+          ? `'${edition}' is already covered by ${review.editionField} or ${review.verifiedField} in ${review.file}.`
+          : `Add to ${review.verifiedField} in ${review.file}: '${edition}'`,
       );
     }
   }
@@ -222,23 +240,30 @@ export async function verifyPdfs(
     throw new VerificationError(
       'The current USITC edition changed during verification. Run the check again.',
     );
-  if (differences.length) return { exitCode: 1, lines: differences };
-  matches.push(
-    edition === review.edition || review.editions.includes(edition)
-      ? `'${edition}' is already covered by ${review.editionField} or ${review.verifiedField} in ${review.file}.`
-      : `Add to ${review.verifiedField} in ${review.file}: '${edition}'`,
-  );
-  return { exitCode: 0, lines: matches };
+  return { exitCode: anyDifference ? 1 : 0, lines };
+}
+
+/**
+ * Compare complete PDF bodies in a single paced run. Never suggest coverage for
+ * a subset of a review or for a moving current release.
+ */
+export function verifyPdfs(
+  review: Review,
+  target: string | undefined,
+  dependencies: VerifyDependencies,
+): Promise<VerifyResult> {
+  return verifyReviews([review], target, dependencies);
 }
 
 /** CLI exits 0 for a match, 1 for a diff and 2 when the check could not run. */
 export async function main(
-  review: Review,
+  review: Review | readonly Review[],
   target: string | undefined,
   dependencies: VerifyDependencies = { fetch, extract: extractWithPdftotext, wait: delay },
 ): Promise<void> {
   try {
-    const result = await verifyPdfs(review, target, dependencies);
+    const reviews = 'documents' in review ? [review] : review;
+    const result = await verifyReviews(reviews, target, dependencies);
     for (const line of result.lines) console.log(line);
     process.exitCode = result.exitCode;
   } catch (error) {

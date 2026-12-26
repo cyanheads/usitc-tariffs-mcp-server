@@ -1,13 +1,17 @@
 #!/usr/bin/env bun
 /**
- * @fileoverview Compare both Chapter 99 schedules with the edition used to assign headings.
+ * @fileoverview Compare Chapter 99 Subchapter II and III schedules independently against their reviewed editions.
  * @module scripts/verify-chapter99
  */
 import {
-  chapter99SourceEdition,
-  verifiedChapter99Editions,
+  chapter99SubchapterIIISourceEdition,
+  chapter99SubchapterIISourceEdition,
+  verifiedChapter99SubchapterIIEditions,
+  verifiedChapter99SubchapterIIIEditions,
 } from '../src/services/chapter99/chapter99-context.js';
 import { main, type Review, VerificationError } from './verify-pdfs.js';
+
+const SCHEDULE_HEADING = /^99\d{2}\.\d{2}\.\d{2}$/;
 
 /** Every reviewed page has a numbered folio. A partial extraction cannot prove equivalence. */
 function schedule(part: string, pages: number, finalHeading: string): Review['documents'][number] {
@@ -16,36 +20,58 @@ function schedule(part: string, pages: number, finalHeading: string): Review['do
     name,
     url: (edition) =>
       `https://hts.usitc.gov/reststop/file?release=${encodeURIComponent(edition)}&filename=${encodeURIComponent(name)}`,
-    validatePage(body, page, count) {
+    validatePage(body, page, count, role) {
       const folio = body.find((line) => line.replaceAll(' ', '') === `99-${part}-${page}`);
-      if (
-        count !== pages ||
-        !folio ||
-        !body.some(
-          (line) =>
-            line.trim() &&
-            line !== folio &&
-            line !== 'XXII' &&
-            line !== 'Annotated for Statistical Reporting Purposes',
-        ) ||
-        (page === 1 && !body.includes(`SUBCHAPTER ${part}`)) ||
-        (page === pages && !body.includes(finalHeading))
-      )
+      const hasBodyText = body.some(
+        (line) =>
+          line.trim() &&
+          line !== folio &&
+          line !== 'XXII' &&
+          line !== 'Annotated for Statistical Reporting Purposes' &&
+          line !== 'Heading/ Stat.',
+      );
+      const validTitle = page !== 1 || body.includes(`SUBCHAPTER ${part}`);
+      const validLength = role === 'reviewed' ? count === pages : count > 1;
+      const validEnd =
+        page !== count ||
+        (role === 'reviewed'
+          ? body.includes(finalHeading)
+          : body.includes('Heading/ Stat.') &&
+            body.some((line) => SCHEDULE_HEADING.test(line.trim())));
+      if (!validLength || !folio || !hasBodyText || !validTitle || !validEnd)
         throw new VerificationError(
-          `Cannot confirm the complete ${pages}-page ${name} schedule at page ${page}. Review the PDF before extending coverage.`,
+          role === 'reviewed'
+            ? `Cannot confirm the complete ${pages}-page ${name} schedule at page ${page}. Review the PDF before extending coverage.`
+            : `Cannot confirm a complete ${name} schedule at page ${page} of ${count}. Review the PDF before extending coverage.`,
         );
     },
   };
 }
 
-/** The reviewed heading map is shared by both subchapters. */
-export const chapter99Review: Review = {
-  edition: chapter99SourceEdition,
-  editions: verifiedChapter99Editions,
-  editionField: 'chapter99SourceEdition',
-  verifiedField: 'verifiedChapter99Editions',
+/** Subchapter II provenance is verified independently of Subchapter III. */
+export const chapter99SubchapterIIReview: Review = {
+  edition: chapter99SubchapterIISourceEdition,
+  editions: verifiedChapter99SubchapterIIEditions,
+  editionField: 'chapter99SubchapterIISourceEdition',
+  verifiedField: 'verifiedChapter99SubchapterIIEditions',
   file: 'src/services/chapter99/chapter99-context.ts',
-  documents: [schedule('II', 167, '9902.18.03'), schedule('III', 539, '9903.96.03')],
+  documents: [schedule('II', 167, '9902.18.03')],
 };
 
-if (import.meta.main) await main(chapter99Review, process.argv[2]);
+/** Subchapter III provenance is verified independently of Subchapter II. */
+export const chapter99SubchapterIIIReview: Review = {
+  edition: chapter99SubchapterIIISourceEdition,
+  editions: verifiedChapter99SubchapterIIIEditions,
+  editionField: 'chapter99SubchapterIIISourceEdition',
+  verifiedField: 'verifiedChapter99SubchapterIIIEditions',
+  file: 'src/services/chapter99/chapter99-context.ts',
+  documents: [schedule('III', 539, '9903.96.03')],
+};
+
+/** Both subchapter reviews run together under one paced currentRelease pre/post check. */
+export const chapter99Reviews: readonly Review[] = [
+  chapter99SubchapterIIReview,
+  chapter99SubchapterIIIReview,
+];
+
+if (import.meta.main) await main(chapter99Reviews, process.argv[2]);

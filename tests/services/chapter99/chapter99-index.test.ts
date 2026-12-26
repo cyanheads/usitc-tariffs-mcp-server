@@ -4,8 +4,12 @@
  */
 import { createHash } from 'node:crypto';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { describe, expect, it } from 'vitest';
-import { chapter99Context } from '@/services/chapter99/chapter99-context.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  chapter99Context,
+  verifiedChapter99SubchapterIIEditions,
+  verifiedChapter99SubchapterIIIEditions,
+} from '@/services/chapter99/chapter99-context.js';
 import {
   buildChapter99Index,
   findChapter99Evidence,
@@ -573,6 +577,81 @@ describe('exact code matching and precision', () => {
 });
 
 describe('passages and fragments', () => {
+  it('tracks Subchapter II and III verification and warnings independently', () => {
+    const contextHtml = `<div class="misc_title">CHAPTER 99</div><div class="misc_note_title">U.S. Notes</div><li value="1.">1. General note.</li>
+<div class="misc_title">SUBCHAPTER II</div><div class="misc_note_title">U.S. Notes</div>Compiler's Note: The provisions of this subchapter have expired.
+<div class="misc_title">SUBCHAPTER III</div><li>Compiler's note: read from left to right.</li>`;
+    const rates = new Map([
+      ['99021425', { description: 'Subchapter II heading' }],
+      ['99038801', { description: 'Subchapter III heading' }],
+      ['99029999', { description: 'Unreviewed II-prefix heading' }],
+      ['99039999', { description: 'Unreviewed III-prefix heading' }],
+    ]);
+    const both = buildChapter99Index(contextHtml, { ...source, release: '2026HTSRev24' }, rates);
+    expect(both.context.verified).toEqual({ II: true, III: true });
+    expect(both.context.subchapters.get('99021425')).toBe('II');
+    expect(both.context.subchapters.get('99038801')).toBe('III');
+    expect(both.context.subchapters.has('99029999')).toBe(false);
+    expect(both.context.subchapters.has('99039999')).toBe(false);
+    expect(both.context.expiry).toHaveLength(1);
+    expect(both.context.unscoped).toHaveLength(0);
+    expect(both.coverage.limitations.join(' ')).not.toContain('unverified');
+
+    const neither = buildChapter99Index(contextHtml, { ...source, release: '2026HTSRev99' }, rates);
+    expect(neither.context.verified).toEqual({ II: false, III: false });
+    expect(neither.context.subchapters.size).toBe(0);
+    expect(neither.context.expiry).toHaveLength(0);
+    expect(neither.context.unscoped).toHaveLength(2);
+    expect(neither.coverage.limitations[0]).toMatch(
+      /^Subchapter II and III membership is unverified for 2026HTSRev99\..*including any expiry\..*unmapped/,
+    );
+
+    const spyII = vi
+      .spyOn(verifiedChapter99SubchapterIIEditions, 'includes')
+      .mockImplementation((release) => release === '2026HTSRev25');
+    try {
+      const iiOnly = buildChapter99Index(
+        contextHtml,
+        { ...source, release: '2026HTSRev25' },
+        rates,
+      );
+      expect(iiOnly.context.verified).toEqual({ II: true, III: false });
+      expect(iiOnly.context.subchapters.get('99021425')).toBe('II');
+      expect(iiOnly.context.subchapters.has('99038801')).toBe(false);
+      expect(iiOnly.context.expiry).toHaveLength(1);
+      expect(iiOnly.context.unscoped).toHaveLength(1);
+      expect(iiOnly.context.unscoped[0]?.subchapter).toBe('III');
+      expect(iiOnly.coverage.limitations[0]).toMatch(
+        /^Subchapter III membership is unverified for 2026HTSRev25\. Heading passages omit code-free Subchapter III notices\..*unmapped/,
+      );
+      expect(iiOnly.coverage.limitations[0]).not.toMatch(/expiry|Subchapter II\b/);
+    } finally {
+      spyII.mockRestore();
+    }
+
+    const spyIII = vi
+      .spyOn(verifiedChapter99SubchapterIIIEditions, 'includes')
+      .mockImplementation((release) => release === '2026HTSRev26');
+    try {
+      const iiiOnly = buildChapter99Index(
+        contextHtml,
+        { ...source, release: '2026HTSRev26' },
+        rates,
+      );
+      expect(iiiOnly.context.verified).toEqual({ II: false, III: true });
+      expect(iiiOnly.context.subchapters.has('99021425')).toBe(false);
+      expect(iiiOnly.context.subchapters.get('99038801')).toBe('III');
+      expect(iiiOnly.context.expiry).toHaveLength(0);
+      expect(iiiOnly.context.unscoped).toHaveLength(1);
+      expect(iiiOnly.context.unscoped[0]?.subchapter).toBe('II');
+      expect(iiiOnly.coverage.limitations[0]).toMatch(
+        /^Subchapter II membership is unverified for 2026HTSRev26\. Candidates and heading passages omit code-free Subchapter II notices, including any expiry\..*unmapped/,
+      );
+      expect(iiiOnly.coverage.limitations[0]).not.toContain('Subchapter III');
+    } finally {
+      spyIII.mockRestore();
+    }
+  });
   it('assigns exactly the eight-digit headings printed in the Rev24 II and III schedules', () => {
     const headings = new Set(
       Array.from({ length: 20_000 }, (_, index) => String(99020000 + index)),

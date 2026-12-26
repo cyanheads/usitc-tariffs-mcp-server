@@ -239,17 +239,109 @@ describe('additional-duty source contract', () => {
     }
   });
 
-  async function useReviewedOrVerified(name: string) {
+  async function useReviewedOrVerified(
+    name: string,
+    subchapters: readonly ('II' | 'III')[] = ['II', 'III'],
+  ) {
     edition = name;
-    if (name === 'verified-edition') {
-      const { verifiedChapter99Editions } = await import(
-        '@/services/chapter99/chapter99-context.js'
-      );
-      vi.spyOn(verifiedChapter99Editions, 'includes').mockImplementation(
-        (release) => release === name,
-      );
+    if (name !== '2026HTSRev24') {
+      const { verifiedChapter99SubchapterIIEditions, verifiedChapter99SubchapterIIIEditions } =
+        await import('@/services/chapter99/chapter99-context.js');
+      if (subchapters.includes('II'))
+        vi.spyOn(verifiedChapter99SubchapterIIEditions, 'includes').mockImplementation(
+          (release) => release === name,
+        );
+      if (subchapters.includes('III'))
+        vi.spyOn(verifiedChapter99SubchapterIIIEditions, 'includes').mockImplementation(
+          (release) => release === name,
+        );
     }
   }
+
+  it('preserves Subchapter II expiry and warns only on Subchapter III when II is verified and III is not', async () => {
+    await useReviewedOrVerified('verified-ii-only', ['II']);
+    html = contextHtml;
+    rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00.' });
+    const summary = success(await call({ limit: 1 }));
+    const next = success(await call(summary.nextCall!.arguments));
+    const all = success(await call({ limit: 25 }));
+    const candidate = all.candidates!.find((item) => item.code === '9902.14.25')!;
+    expect(candidate.compilerNoticeCount).toBe(1);
+    const evidence = success(await call({ view: 'evidence', candidateCode: '9902.14.25' }));
+    expect(evidence.evidence!.map((item) => item.kind)).toEqual([
+      'heading_description',
+      'compiler_notice',
+    ]);
+    const expiryNote = success(await call(evidence.evidence![1]!.followUp.arguments));
+    expect(expiryNote.notesPage!.fragments[0]!.text).toContain('expired');
+    // Unmapped holds Subchapter III's 2 code-free notices + XVI + 9903.88.02 (4 unscoped, not II expiry).
+    expect(summary.coverage.unscopedCompilerNoticeCount).toBe(4);
+    const unmapped = success(await call({ view: 'unmapped', limit: 1 }));
+    const headingII = success(await call({ code: '9902.14.25', limit: 2 }));
+    expect(headingII.page.total).toBe(6);
+    const headingIICont = success(await call(headingII.nextCall!.arguments));
+    const headingIII = success(await call({ code: '9903.88.01' }));
+    expect(headingIII.page.total).toBe(6);
+    for (const page of [
+      summary,
+      next,
+      evidence,
+      expiryNote,
+      unmapped,
+      headingII,
+      headingIICont,
+      headingIII,
+    ]) {
+      const warning = page.notices.filter((line) => line.includes('unverified'));
+      expect(warning).toEqual([
+        expect.stringMatching(
+          /^Subchapter III membership is unverified for verified-ii-only\. Heading passages omit code-free Subchapter III notices\..*unmapped/,
+        ),
+      ]);
+      expect(warning[0]).not.toMatch(/expiry|Subchapter II\b/);
+    }
+    // Base miss never builds the index or emits an unverified warning.
+    const miss = success(await call({ code: '0101.99.99' }));
+    expect(miss.found).toBe(false);
+    expect(miss.notices.join(' ')).not.toContain('unverified');
+  });
+
+  it('preserves Subchapter III context and warns only on Subchapter II when III is verified and II is not', async () => {
+    await useReviewedOrVerified('verified-iii-only', ['III']);
+    html = contextHtml;
+    rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00.' });
+    const summary = success(await call({ limit: 1 }));
+    const next = success(await call(summary.nextCall!.arguments));
+    const all = success(await call({ limit: 25 }));
+    const candidate = all.candidates!.find((item) => item.code === '9902.14.25')!;
+    expect(candidate.compilerNoticeCount).toBe(0);
+    const evidence = success(await call({ view: 'evidence', candidateCode: '9902.14.25' }));
+    expect(evidence.evidence!.map((item) => item.kind)).toEqual(['heading_description']);
+    // Unmapped holds Subchapter II expiry + XVI + 9903.88.02 (3 unscoped; III notices are attached to III).
+    expect(summary.coverage.unscopedCompilerNoticeCount).toBe(3);
+    const unmapped = success(await call({ view: 'unmapped', limit: 1 }));
+    const expiry = unmapped.unmappedEvidence![0]!;
+    const note = success(await call(expiry.followUp.arguments));
+    expect(note.notesPage!.fragments[0]!.text).toContain('expired');
+    const headingII = success(await call({ code: '9902.14.25' }));
+    expect(headingII.page.total).toBe(5);
+    failure(await call({ code: headingII.code, noteId: expiry.noteId }), 'note_not_found');
+    const headingIII = success(await call({ code: '9903.88.01' }));
+    expect(headingIII.page.total).toBe(8);
+    expect(headingIII.passages!.slice(-2).map((item) => item.roles)).toEqual([
+      ['subchapter_context'],
+      ['subchapter_context'],
+    ]);
+    for (const page of [summary, next, evidence, unmapped, note, headingII, headingIII]) {
+      const warning = page.notices.filter((line) => line.includes('unverified'));
+      expect(warning).toEqual([
+        expect.stringMatching(
+          /^Subchapter II membership is unverified for verified-iii-only\. Candidates and heading passages omit code-free Subchapter II notices, including any expiry\..*unmapped/,
+        ),
+      ]);
+      expect(warning[0]).not.toContain('Subchapter III');
+    }
+  });
 
   it.each(['2026HTSRev24', 'verified-edition'])(
     'pages chapter then reviewed subchapter context after direct mentions and authorizes only those IDs on %s',

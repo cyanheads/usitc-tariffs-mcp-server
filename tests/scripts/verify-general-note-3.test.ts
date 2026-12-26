@@ -215,6 +215,36 @@ describe('download guards', () => {
 });
 
 describe('verifyGeneralNote3', () => {
+  it.each([undefined, '', ' \t ', `\${user_config.user_agent}`])(
+    'sends the built-in default user agent on currentRelease and PDF requests when env=%j',
+    async (value) => {
+      vi.stubEnv('USITC_USER_AGENT', value);
+      try {
+        const run = harness(
+          {
+            [currentReleaseUrl]: () => Response.json({ name: '2026HTSRev25' }),
+            [reviewedUrl]: () => pdfResponse('reviewed'),
+            [generalNote3PdfUrl('2026HTSRev25')]: () => pdfResponse('target'),
+          },
+          {
+            '%PDF-1.7 reviewed': extraction(header(21)),
+            '%PDF-1.7 target': extraction(header(25)),
+          },
+        );
+        const result = await verifyGeneralNote3(undefined, run.dependencies);
+        expect(result.exitCode).toBe(0);
+        expect(run.inits).toHaveLength(4);
+        for (const init of run.inits) {
+          expect(new Headers(init.headers).get('user-agent')).toMatch(
+            /^usitc-tariffs-mcp-server\/\d+\.\d+\.\d+ \(\+https:\/\/github\.com\/cyanheads\/usitc-tariffs-mcp-server\)$/,
+          );
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it.each([currentReleaseUrl, reviewedUrl])(
     'uses the operator user agent and explains a refusal at %s',
     async (url) => {
