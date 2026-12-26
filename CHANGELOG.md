@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.4.2](changelog/0.4.x/0.4.2.md) — 2026-12-26
+
+Send a built-in default USITC User-Agent when unset and verify Chapter 99 Subchapter II and III schedules independently.
+
 ## [0.4.1](changelog/0.4.x/0.4.1.md) — 2026-12-26
 
 Chapter 99 results warn when an edition’s subchapter notices can’t be assigned to headings.
