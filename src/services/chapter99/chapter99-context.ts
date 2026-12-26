@@ -4,6 +4,12 @@
  */
 import type { NotePassage } from './chapter99-index.js';
 
+/** Source of the reviewed heading sets below. */
+export const chapter99SourceEdition = '2026HTSRev24';
+
+/** Add an edition only after scripts/verify-chapter99.ts matches both complete schedules. */
+export const verifiedChapter99Editions: readonly string[] = [];
+
 /**
  * Inclusive runs of the last four digits in the heading columns of USITC Chapter 99_II
  * and Chapter 99_III, release 2026HTSRev24. To review a later edition, compare the
@@ -48,7 +54,9 @@ export function chapter99Context(
   passages: readonly NotePassage[],
 ) {
   const subchapters = new Map<string, string>();
-  if (release === '2026HTSRev24') {
+  const verified =
+    release === chapter99SourceEdition || verifiedChapter99Editions.includes(release);
+  if (verified) {
     for (const heading of headings) {
       const subchapter = reviewed.get(heading);
       if (subchapter) subchapters.set(heading, subchapter);
@@ -71,5 +79,5 @@ export function chapter99Context(
         expiry.push(passage);
     } else unscoped.push(passage);
   }
-  return { headings, subchapters, notices, unscoped, expiry };
+  return { verified, headings, subchapters, notices, unscoped, expiry };
 }

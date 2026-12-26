@@ -5,19 +5,21 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { decoderSourceEdition, generalNote3Url } from '@/services/reference/program-data.js';
+import { statisticalNotesUrl } from '@/services/reference/statistical-units.js';
+import { generalNote, generalNote3PdfUrl } from '../../scripts/verify-general-note-3.js';
 import {
   diffLines,
   extractWithPdftotext,
-  generalNote3PdfUrl,
   main,
   readPdf,
-  statisticalNote,
   stripRunningHeaders,
   VerificationError,
   type VerifyDependencies,
-  verifyNote as verifyGeneralNote3,
-  verifyNote,
-} from '../../scripts/verify-general-note-3.js';
+  verifyPdfs,
+} from '../../scripts/verify-pdfs.js';
+import { statisticalNote } from '../../scripts/verify-statistical-notes.js';
+
+const verifyGeneralNote3 = verifyPdfs.bind(null, generalNote);
 
 const pages = [
   ['Annotated for Statistical Reporting Purposes', 'GENERAL NOTE 3', '(b) Rate of duty column 2.'],
@@ -76,6 +78,15 @@ const reviewedUrl = generalNote3PdfUrl('2026HTSRev21');
 const currentReleaseUrl = 'https://hts.usitc.gov/reststop/currentRelease';
 
 describe('running-header filter', () => {
+  it.each([
+    extraction(header(21), [[]]),
+    extraction(header(22)),
+    extraction(header(21).replace('2026', '2025')),
+    extraction(header(21)) + extraction(header(22)),
+  ])('rejects a header-only page or a header from another edition %#', (text) => {
+    expect(() => stripRunningHeaders(text, '2026HTSRev21')).toThrow(VerificationError);
+  });
+
   it('removes exactly one running header from every page, including pages after a form feed', () => {
     expect(stripRunningHeaders(extraction(header(21)), '2026HTSRev21')).toEqual(strippedPages);
     expect(stripRunningHeaders(extraction(header(23)), '2026HTSRev23')).toEqual(strippedPages);
@@ -165,7 +176,7 @@ describe('download guards', () => {
   });
 
   it('accepts a 200 body carrying the PDF signature', async () => {
-    const bytes = await readPdf(pdfResponse('body'), '2026HTSRev23');
+    const bytes = await readPdf(pdfResponse('body'), '2026HTSRev23', 'General Note 3');
     expect(new TextDecoder().decode(bytes)).toBe('%PDF-1.7 body');
   });
 
@@ -184,7 +195,7 @@ describe('download guards', () => {
       'USITC returned an untyped body instead of a PDF for General Note 3 in 2026HTSRev23.',
     ],
   ])('rejects a non-200 or non-PDF response %#', async (response, message) => {
-    await expect(readPdf(response, '2026HTSRev23')).rejects.toThrowError(
+    await expect(readPdf(response, '2026HTSRev23', 'General Note 3')).rejects.toThrowError(
       new VerificationError(message),
     );
   });
@@ -204,18 +215,36 @@ describe('download guards', () => {
 });
 
 describe('verifyGeneralNote3', () => {
+  it.each([currentReleaseUrl, reviewedUrl])(
+    'uses the operator user agent and explains a refusal at %s',
+    async (url) => {
+      vi.stubEnv('USITC_USER_AGENT', 'edition-review/1.0');
+      try {
+        const run = harness({ [url]: () => htmlResponse(403) }, {});
+        const target = url === currentReleaseUrl ? undefined : '2026HTSRev23';
+        await expect(verifyGeneralNote3(target, run.dependencies)).rejects.toThrow(
+          /403.*USITC_USER_AGENT/,
+        );
+        expect(new Headers(run.inits[0]!.headers).get('user-agent')).toBe('edition-review/1.0');
+        expect(run.events).toHaveLength(1);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('verifies Statistical Notes independently through their own edition URLs and coverage', async () => {
     const run = harness(
       {
-        [statisticalNote.url('2026HTSRev21')]: () => pdfResponse('reviewed'),
-        [statisticalNote.url('2026HTSRev23')]: () => pdfResponse('target'),
+        [statisticalNotesUrl('2026HTSRev21')]: () => pdfResponse('reviewed'),
+        [statisticalNotesUrl('2026HTSRev23')]: () => pdfResponse('target'),
       },
       {
         '%PDF-1.7 reviewed': extraction(header(21)),
         '%PDF-1.7 target': extraction(header(23)),
       },
     );
-    const result = await verifyNote('2026HTSRev23', run.dependencies, statisticalNote);
+    const result = await verifyPdfs(statisticalNote, '2026HTSRev23', run.dependencies);
     expect(result.exitCode).toBe(0);
     expect(result.lines[0]).toContain('General Statistical Notes in 2026HTSRev23 matches');
     expect(result.lines[1]).toContain('verifiedStatisticalEditions');
@@ -247,8 +276,10 @@ describe('verifyGeneralNote3', () => {
       `fetch ${reviewedUrl}`,
       'wait 1000',
       `fetch ${generalNote3PdfUrl('2026HTSRev25')}`,
+      'wait 1000',
+      `fetch ${currentReleaseUrl}`,
     ]);
-    expect(run.inits).toHaveLength(3);
+    expect(run.inits).toHaveLength(4);
     for (const init of run.inits)
       expect(init).toMatchObject({ redirect: 'manual', signal: expect.any(AbortSignal) });
   });
@@ -353,7 +384,7 @@ describe('CLI entry', () => {
     const saved = process.exitCode;
     process.exitCode = undefined;
     try {
-      await main(target, dependencies);
+      await main(generalNote, target, dependencies);
       return { exitCode: process.exitCode, log: log.mock.calls.flat(), error: error.mock.calls };
     } finally {
       process.exitCode = saved;

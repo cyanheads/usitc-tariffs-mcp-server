@@ -4,7 +4,21 @@
  * Run with an edition argument or omit it to check the current publication.
  * @module scripts/verify-statistical-notes
  */
-import { setTimeout as delay } from 'node:timers/promises';
-import { extractWithPdftotext, main, statisticalNote } from './verify-general-note-3.js';
+import {
+  statisticalNotesEdition,
+  statisticalNotesUrl,
+  verifiedStatisticalEditions,
+} from '../src/services/reference/statistical-units.js';
+import { main, type Review } from './verify-pdfs.js';
 
-await main(process.argv[2], { fetch, extract: extractWithPdftotext, wait: delay }, statisticalNote);
+/** Statistical units are reviewed independently of the country and SPI decoder. */
+export const statisticalNote = {
+  edition: statisticalNotesEdition,
+  editions: verifiedStatisticalEditions,
+  editionField: 'statisticalNotesEdition',
+  verifiedField: 'verifiedStatisticalEditions',
+  file: 'src/services/reference/statistical-units.ts',
+  documents: [{ name: 'General Statistical Notes', url: statisticalNotesUrl }],
+} satisfies Review;
+
+if (import.meta.main) await main(statisticalNote, process.argv[2]);

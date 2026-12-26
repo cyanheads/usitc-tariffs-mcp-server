@@ -510,10 +510,11 @@ export function buildChapter99Index(
       descriptions.set(code, entries);
     }
   }
+  const context = chapter99Context(source.release, headings, passages);
   return {
     ...source,
     byId: new Map(passages.map((passage) => [passage.noteId, passage])),
-    context: chapter99Context(source.release, headings, passages),
+    context,
     descriptions,
     passages,
     links: deduplicatedLinks,
@@ -532,6 +533,11 @@ export function buildChapter99Index(
       ).length,
       ambiguousBlocks: passages.filter((passage) => passage.locatorStatus === 'ambiguous').length,
       limitations: [
+        ...(context.verified
+          ? []
+          : [
+              `Subchapter II and III membership is unverified for ${source.release}. Candidates and heading passages omit code-free subchapter notices, including any expiry. Use view "unmapped" with a published base commodity code to read unscoped compiler notices.`,
+            ]),
         'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
         'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
         'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',

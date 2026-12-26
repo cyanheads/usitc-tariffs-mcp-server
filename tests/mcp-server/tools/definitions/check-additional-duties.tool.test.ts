@@ -203,44 +203,96 @@ describe('additional-duty source contract', () => {
 <div class="misc_title">SUBCHAPTER III</div><li>See 9903.88.01.</li><li>Compiler's note: text on following page.</li><li>Compiler's note: read from left to right.</li><li>Compiler's note: 9903.88.02.</li>
 <div class="misc_title">SUBCHAPTER XVI</div>Compiler's note: subchapter deleted.`;
 
-  it('pages chapter then reviewed subchapter context after direct mentions and authorizes only those IDs', async () => {
-    edition = '2026HTSRev24';
+  it('keeps the expiry available through unmapped evidence without authorizing it on unreviewed headings', async () => {
+    edition = 'unreviewed-edition';
     html = contextHtml;
-    rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles' });
-    const first = success(await call({ code: '9902.14.25', limit: 2 }));
-    expect(first.page.total).toBe(6);
-    const second = success(await call(first.nextCall!.arguments));
-    const last = success(await call(second.nextCall!.arguments));
-    expect(last.nextCall).toBeUndefined();
-    const ii = [...first.passages!, ...second.passages!, ...last.passages!];
-    expect(
-      ii
-        .slice(0, 5)
-        .every((item) => item.roles?.[0] === 'chapter_context' && item.statusMention === false),
-    ).toBe(true);
-    const expiry = ii[5]!;
-    expect(expiry).toMatchObject({ roles: ['subchapter_context'], statusMention: true });
-    expect(
-      success(await call({ code: first.code, noteId: expiry.noteId })).notesPage!.fragments[0]!
-        .text,
-    ).toContain('expired');
-    const iii = success(await call({ code: '9903.88.01' }));
-    expect(iii.passages!.map((item) => item.roles)).toEqual([
-      ['chapter_context'],
-      undefined,
-      ...Array(4).fill(['chapter_context']),
-      ['subchapter_context'],
-      ['subchapter_context'],
-    ]);
-    expect(new Set(iii.passages!.map((item) => item.noteId)).size).toBe(8);
-    failure(await call({ code: iii.code, noteId: expiry.noteId }), 'note_not_found');
-    failure(
-      await call({ code: first.code, noteId: iii.passages!.at(-1)!.noteId }),
-      'note_not_found',
-    );
-    failure(await call({ ...first.nextCall!.arguments, code: iii.code }), 'invalid_cursor');
-    expect(success(await call({ code: '9902.99.99' })).passages).toEqual([]);
+    rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00.' });
+    const summary = success(await call({ limit: 1 }));
+    const next = success(await call(summary.nextCall!.arguments));
+    const evidence = success(await call({ view: 'evidence', candidateCode: '9902.14.25' }));
+    expect(evidence.evidence!.map((item) => item.kind)).toEqual(['heading_description']);
+    const unmapped = success(await call({ view: 'unmapped', limit: 1 }));
+    const second = success(await call(unmapped.nextCall!.arguments));
+    const expiry = unmapped.unmappedEvidence![0]!;
+    const note = success(await call(expiry.followUp.arguments));
+    expect(note.notesPage!.fragments[0]!.text).toContain('expired');
+    const heading = success(await call({ code: '9902.14.25', limit: 1 }));
+    expect(heading.page.total).toBe(5);
+    const continuation = success(await call(heading.nextCall!.arguments));
+    failure(await call({ code: heading.code, noteId: expiry.noteId }), 'note_not_found');
+    const direct = success(await call({ code: '9903.88.01' }));
+    expect(direct.page.total).toBe(6);
+    for (const page of [
+      summary,
+      next,
+      evidence,
+      unmapped,
+      second,
+      note,
+      heading,
+      continuation,
+      direct,
+    ]) {
+      expect(page.notices.filter((line) => line.includes('Subchapter II and III'))).toEqual([
+        expect.stringMatching(/unverified.*unreviewed-edition.*unmapped/),
+      ]);
+    }
   });
+
+  async function useReviewedOrVerified(name: string) {
+    edition = name;
+    if (name === 'verified-edition') {
+      const { verifiedChapter99Editions } = await import(
+        '@/services/chapter99/chapter99-context.js'
+      );
+      vi.spyOn(verifiedChapter99Editions, 'includes').mockImplementation(
+        (release) => release === name,
+      );
+    }
+  }
+
+  it.each(['2026HTSRev24', 'verified-edition'])(
+    'pages chapter then reviewed subchapter context after direct mentions and authorizes only those IDs on %s',
+    async (name) => {
+      await useReviewedOrVerified(name);
+      html = contextHtml;
+      rates.push({ htsno: '9902.14.25', indent: '0', description: 'Articles' });
+      const first = success(await call({ code: '9902.14.25', limit: 2 }));
+      expect(first.notices.join(' ')).not.toContain('unverified');
+      expect(first.page.total).toBe(6);
+      const second = success(await call(first.nextCall!.arguments));
+      const last = success(await call(second.nextCall!.arguments));
+      expect(last.nextCall).toBeUndefined();
+      const ii = [...first.passages!, ...second.passages!, ...last.passages!];
+      expect(
+        ii
+          .slice(0, 5)
+          .every((item) => item.roles?.[0] === 'chapter_context' && item.statusMention === false),
+      ).toBe(true);
+      const expiry = ii[5]!;
+      expect(expiry).toMatchObject({ roles: ['subchapter_context'], statusMention: true });
+      expect(
+        success(await call({ code: first.code, noteId: expiry.noteId })).notesPage!.fragments[0]!
+          .text,
+      ).toContain('expired');
+      const iii = success(await call({ code: '9903.88.01' }));
+      expect(iii.passages!.map((item) => item.roles)).toEqual([
+        ['chapter_context'],
+        undefined,
+        ...Array(4).fill(['chapter_context']),
+        ['subchapter_context'],
+        ['subchapter_context'],
+      ]);
+      expect(new Set(iii.passages!.map((item) => item.noteId)).size).toBe(8);
+      failure(await call({ code: iii.code, noteId: expiry.noteId }), 'note_not_found');
+      failure(
+        await call({ code: first.code, noteId: iii.passages!.at(-1)!.noteId }),
+        'note_not_found',
+      );
+      failure(await call({ ...first.nextCall!.arguments, code: iii.code }), 'invalid_cursor');
+      expect(success(await call({ code: '9902.99.99' })).passages).toEqual([]);
+    },
+  );
 
   it.each([
     ['edition-A', '9902.14.25'],
@@ -253,72 +305,75 @@ describe('additional-duty source contract', () => {
     expect(success(await call()).coverage.unscopedCompilerNoticeCount).toBe(5);
   });
 
-  it('merges description and expiry before paging and leaves only unreachable notices unscoped', async () => {
-    edition = '2026HTSRev24';
-    html = contextHtml;
-    for (const row of rows) delete row.footnotes;
-    rates = [
-      { htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00 or 01012100.' },
-      { htsno: '9903.92', indent: '0', description: 'Products of China in 0101.21.00.' },
-      { htsno: '9903.92.10', indent: '1', description: 'Articles of 0101.21.0010.' },
-    ];
-    const page = success(await call({ countryCode: 'CN', limit: 1 }));
-    expect(page.collectionTotals).toEqual({
-      candidates: 2,
-      evidence: 3,
-      unmappedEvidence: 0,
-      unscopedCompilerNotices: 2,
-    });
-    expect(page.candidates).toMatchObject([
-      { code: '9903.92.10', countryRelation: 'unknown', compilerNoticeCount: 0 },
-    ]);
-    const next = success(await call(page.nextCall!.arguments));
-    expectSlim(next);
-    expect(next.candidates).toMatchObject([
-      {
-        code: '9902.14.25',
-        evidenceCount: 2,
-        compilerNoticeCount: 1,
-        legalStatus: 'not_determined',
-      },
-    ]);
-    const evidence = success(
-      await call({ ...next.candidates![0]!.evidenceFollowUp.arguments, limit: 1 }),
-    );
-    const description = evidence.evidence![0]!;
-    expect(description).toMatchObject({
-      kind: 'heading_description',
-      role: 'mention',
-      relation: 'context_only',
-      matchedCode: '0101.21.00',
-      sourceCode: '9902.14.25',
-      matchLevel: 'rate_line',
-    });
-    expect(description.followUp).toEqual({
-      tool: 'usitc_get_heading',
-      arguments: { code: '9902.14.25' },
-    });
-    expect(description).not.toHaveProperty('noteId');
-    expect(description).not.toHaveProperty('noteLocator');
-    const expiry = success(await call(evidence.nextCall!.arguments)).evidence![0]!;
-    expect(expiry).toMatchObject({
-      kind: 'compiler_notice',
-      relation: 'context_only',
-      role: 'qualification',
-      statusMention: true,
-    });
-    expect(success(await call(expiry.followUp.arguments)).notesPage!.fragments[0]!.text).toContain(
-      'expired',
-    );
-    const orphan = success(
-      await call(page.coverage.unmappedFollowUp!.arguments),
-    ).unmappedEvidence!.at(-1)!;
-    expect(success(await call(orphan.followUp.arguments)).notesPage!.fragments[0]!.text).toContain(
-      'XVI',
-    );
-    const editorial = success(await call({ code: '9903.92.10' })).passages!.at(-1)!;
-    failure(await call({ noteId: editorial.noteId }), 'note_not_found');
-  });
+  it.each(['2026HTSRev24', 'verified-edition'])(
+    'merges description and expiry before paging and leaves only unreachable notices unscoped on %s',
+    async (name) => {
+      await useReviewedOrVerified(name);
+      html = contextHtml;
+      for (const row of rows) delete row.footnotes;
+      rates = [
+        { htsno: '9902.14.25', indent: '0', description: 'Articles of 0101.21.00 or 01012100.' },
+        { htsno: '9903.92', indent: '0', description: 'Products of China in 0101.21.00.' },
+        { htsno: '9903.92.10', indent: '1', description: 'Articles of 0101.21.0010.' },
+      ];
+      const page = success(await call({ countryCode: 'CN', limit: 1 }));
+      expect(page.collectionTotals).toEqual({
+        candidates: 2,
+        evidence: 3,
+        unmappedEvidence: 0,
+        unscopedCompilerNotices: 2,
+      });
+      expect(page.candidates).toMatchObject([
+        { code: '9903.92.10', countryRelation: 'unknown', compilerNoticeCount: 0 },
+      ]);
+      const next = success(await call(page.nextCall!.arguments));
+      expectSlim(next);
+      expect(next.candidates).toMatchObject([
+        {
+          code: '9902.14.25',
+          evidenceCount: 2,
+          compilerNoticeCount: 1,
+          legalStatus: 'not_determined',
+        },
+      ]);
+      const evidence = success(
+        await call({ ...next.candidates![0]!.evidenceFollowUp.arguments, limit: 1 }),
+      );
+      const description = evidence.evidence![0]!;
+      expect(description).toMatchObject({
+        kind: 'heading_description',
+        role: 'mention',
+        relation: 'context_only',
+        matchedCode: '0101.21.00',
+        sourceCode: '9902.14.25',
+        matchLevel: 'rate_line',
+      });
+      expect(description.followUp).toEqual({
+        tool: 'usitc_get_heading',
+        arguments: { code: '9902.14.25' },
+      });
+      expect(description).not.toHaveProperty('noteId');
+      expect(description).not.toHaveProperty('noteLocator');
+      const expiry = success(await call(evidence.nextCall!.arguments)).evidence![0]!;
+      expect(expiry).toMatchObject({
+        kind: 'compiler_notice',
+        relation: 'context_only',
+        role: 'qualification',
+        statusMention: true,
+      });
+      expect(
+        success(await call(expiry.followUp.arguments)).notesPage!.fragments[0]!.text,
+      ).toContain('expired');
+      const orphan = success(
+        await call(page.coverage.unmappedFollowUp!.arguments),
+      ).unmappedEvidence!.at(-1)!;
+      expect(
+        success(await call(orphan.followUp.arguments)).notesPage!.fragments[0]!.text,
+      ).toContain('XVI');
+      const editorial = success(await call({ code: '9903.92.10' })).passages!.at(-1)!;
+      failure(await call({ noteId: editorial.noteId }), 'note_not_found');
+    },
+  );
 
   it('keeps an editorial II block off a candidate and checks scope only on its own row', async () => {
     edition = '2026HTSRev24';
@@ -789,6 +844,7 @@ describe('additional-duty source contract', () => {
       expect(response.structuredContent).not.toHaveProperty('notice');
       expect(result.coverage).not.toHaveProperty('limitations');
       expectLimitationsOnce(result, MISS_LIMITATIONS);
+      expect(result.notices.join(' ')).not.toContain('unverified');
       // Any follow-up into this tool would repeat the same miss; guidance is the only next call.
       const selfCall = '"tool":"usitc_check_additional_duties"';
       expect(result.coverage).not.toHaveProperty('unmappedFollowUp');
