@@ -1,6 +1,6 @@
 # usitc-tariffs-mcp-server - Directory Structure
 
-Generated on: 2026-12-29 04:33:50
+Generated on: 2026-12-29 04:44:09
 
 ```text
 usitc-tariffs-mcp-server/
@@ -28,6 +28,7 @@ usitc-tariffs-mcp-server/
 │   ├── 0.2.x/
 │   ├── 0.3.x/
 │   ├── 0.4.x/
+│   ├── 0.5.x/
 │   └── template.md
 ├── docs/
 │   └── design.md

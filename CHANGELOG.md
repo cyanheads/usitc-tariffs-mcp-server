@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.5.0](changelog/0.5.x/0.5.0.md) — 2026-12-28
+
+Search current General Notes, read an edition’s Change Record and trace Chapter 99 evidence to broader product headings.
+
 ## [0.4.2](changelog/0.4.x/0.4.2.md) — 2026-12-26
 
 Send a built-in default USITC User-Agent when unset and verify Chapter 99 Subchapter II and III schedules independently.
