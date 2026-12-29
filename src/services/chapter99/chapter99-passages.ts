@@ -2,6 +2,7 @@
  * @fileoverview Chapter 99 heading passage selection and lossless note pagination.
  * @module services/chapter99/chapter99-passages
  */
+import { noteNotices } from '../tariffs/chapter-note-document.js';
 import { packPage } from '../tariffs/pagination.js';
 import { type Chapter99Index, getChapter99Fragments } from './chapter99-index.js';
 
@@ -55,11 +56,13 @@ export function pageChapter99Note<FollowUp>(
   noteId: string,
   identity: PageIdentity,
   follow: (args: { noteId: string; noteCursor: string; limit: number }) => FollowUp,
+  notices: string[],
 ) {
   return packPage({
     ...identity,
     items: getChapter99Fragments(index, noteId),
     build: (fragments, page) => ({
+      notices: noteNotices(notices, fragments),
       view: 'notes' as const,
       page,
       notesPage: {

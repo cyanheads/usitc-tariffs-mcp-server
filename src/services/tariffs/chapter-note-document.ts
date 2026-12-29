@@ -8,6 +8,16 @@ import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parseFragment } from 
 type Node = DefaultTreeAdapterTypes.ChildNode;
 type Element = DefaultTreeAdapterTypes.Element;
 
+/** Only returned note text is affected, never a URL, locator or unseen passage. */
+export function noteNotices(notices: string[], parts: readonly { text: string }[]) {
+  return parts.some((part) => part.text.includes('?'))
+    ? [
+        ...notices,
+        'USITC note text can show ? in place of punctuation, including quotation marks, apostrophes and dashes. A ? between tariff numbers may indicate a range. Check the published PDF for this edition.',
+      ]
+    : notices;
+}
+
 /** An ordered unit of published notes, including its nested text and source context. */
 export interface ChapterNotePassage {
   group?: string;

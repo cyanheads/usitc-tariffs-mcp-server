@@ -16,6 +16,8 @@ import {
   getChapter99Fragments,
   productCountry,
 } from '@/services/chapter99/chapter99-index.js';
+import { containingHeadings } from '@/services/chapter99/containing-headings.js';
+import { countCountryNames } from '@/services/chapter99/country-headings.js';
 import {
   chapterNote,
   note18,
@@ -27,6 +29,41 @@ import {
 const source = { release: '2026HTSRev21', sourceDigest: 'literal-response-byte-digest' };
 
 describe('Chapter 99 scanner CPU growth', () => {
+  it.each(['7208, ', '1', '<a', ' \r\n', 'Republic of K', 'Headings 8507.60 '])(
+    'bounds product and country scans over repeated %j',
+    (unit) => {
+      function measure(size: number) {
+        const input = `${unit.repeat(Math.ceil(size / unit.length))}\ny`;
+        let least = Number.POSITIVE_INFINITY;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const count = size === 5000 ? 8 : 1;
+          const start = process.threadCpuUsage();
+          for (let i = 0; i < count; i++) {
+            containingHeadings(input, 'note');
+            containingHeadings(input, 'description');
+            countCountryNames(new Map(), input);
+          }
+          const used = process.threadCpuUsage(start);
+          least = Math.min(least, (used.user + used.system) / count);
+        }
+        expect(least).toBeLessThan(500_000);
+        return least;
+      }
+      const growth = [];
+      for (let size = 10_000; size <= 320_000; size *= 2) {
+        let ratio = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < 2; i++) {
+          const baseline = measure(5000);
+          ratio = Math.min(ratio, measure(size) / Math.max(1, baseline));
+        }
+        expect(ratio).toBeLessThan(256);
+        growth.push(ratio);
+      }
+      console.info({ unit, growth });
+    },
+    0,
+  );
+
   it.each(['0101.21.0010.\n', '0101.21.00..10\n', 'Products of Canada\n0101.21.00\n'])(
     'bounds repeated description scans for %j',
     (line) => {
@@ -51,6 +88,7 @@ describe('Chapter 99 scanner CPU growth', () => {
       expect(measurements[2]! / Math.max(1, measurements[0]!)).toBeLessThan(64);
       console.info({ line, cpuUs: measurements });
     },
+    0,
   );
   it.each(['unclosed', 'prefixes', 'openers', 'line_break', 'whitespace_breaks'])(
     'bounds %s scans over a 64-fold input span',
@@ -98,6 +136,7 @@ describe('Chapter 99 scanner CPU growth', () => {
         }),
       );
     },
+    0,
   );
 });
 
@@ -126,6 +165,76 @@ describe('Chapter 99 failure contracts', () => {
 });
 
 describe('bounded legal-link grammars', () => {
+  it('keeps numeric quota columns out without suppressing named tariff entries', () => {
+    const index = buildChapter99Index(
+      chapterNote(
+        1,
+        '2007\t2008\t2009\n2011\t2012\t2014. Quota: 1234, 2345, 3456. Weights 5001 5002 5003. Headings 2007, 2008 and 2009.',
+      ),
+      source,
+    );
+    expect([...index.mentions.keys()]).toEqual(['2007', '2008', '2009']);
+  });
+
+  it('recognizes short product lists without reinterpreting arbitrary numbers', () => {
+    const index = buildChapter99Index(
+      chapterNote(
+        1,
+        '7206 7207 7208. Other entries 7601, 7604, or 7605. Auto parts 8507.60, 8708.30 and 8501.10. Motor vehicles of headings 8703 and 8704. Years 2007\t2008\t2009. Quota 1000 2000 3000. Range 7209–7211.',
+      ),
+      source,
+      new Map([
+        [
+          '99030132',
+          {
+            description:
+              'Subheadings 8507.60, 8507.61 and 8507.62. Heading 7208. Excluding headings 7209–7211.',
+          },
+        ],
+        [
+          '99030131',
+          { description: 'See 8507.60. Heading 8507.60.00.1 or 8507..60. Heading 9903.12.' },
+        ],
+      ]),
+    );
+    expect([...index.mentions.keys()].sort()).toEqual([
+      '7206',
+      '7207',
+      '7208',
+      '7601',
+      '7604',
+      '7605',
+      '850110',
+      '850760',
+      '870830',
+    ]);
+    expect([...index.descriptions.keys()].sort()).toEqual(['7208', '850760', '850761', '850762']);
+    const match = findChapter99Evidence(index, { code: '8507600010' });
+    expect(match.descriptions).toEqual([
+      { sourceCode: '99030132', matchedCode: '850760', matchLevel: 'containing_heading' },
+    ]);
+    expect(match.unmappedEvidence).toMatchObject([
+      { matchedCode: '850760', matchLevel: 'containing_heading' },
+    ]);
+  });
+
+  it('preserves exception and positive list scope for containing headings', () => {
+    const index = buildChapter99Index(
+      chapterNote(
+        1,
+        '<ul><li value="(a)">(a) Heading 9903.01.32 does not apply to 8471, 8542 and 8507.60. Other provisions 7206 7207 7208.</li><li value="(b)">(b) Heading 9903.91.01 applies to products enumerated in this subdivision: <table><tr><td>7207</td><td>7208</td><td>7304.11.00</td></tr></table></li></ul>',
+      ),
+      source,
+    );
+    expect(findChapter99Evidence(index, { code: '84713000' }).evidence).toMatchObject([
+      { relation: 'exclusion_or_exception', matchedCode: '8471' },
+    ]);
+    expect(findChapter99Evidence(index, { code: '72081015' }).evidence).toMatchObject([
+      { relation: 'context_only', sourceCode: '99030132' },
+      { relation: 'inclusion_candidate', sourceCode: '99039101' },
+    ]);
+  });
+
   it.each([
     [
       '(b)',

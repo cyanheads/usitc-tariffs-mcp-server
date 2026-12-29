@@ -81,7 +81,7 @@ const NOT_COMPUTED = [
 const CLEARANCE_LIMITATION =
   'No candidate list, empty or not, establishes that no additional duty applies.';
 const LIMITATIONS = [
-  'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
+  'Indexed references include exact 8/10-digit mentions, 4/6-digit entries in note lists and explicit heading descriptions, and bounded same-note list links. Chapter and reviewed subchapter context does not establish applicability.',
   'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
   'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
   'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
@@ -202,6 +202,132 @@ describe('additional-duty source contract', () => {
 <div class="misc_title">SUBCHAPTER II</div><div class="misc_note_title">U.S. Notes</div>Compiler's Note: The provisions of this subchapter have expired.
 <div class="misc_title">SUBCHAPTER III</div><li>See 9903.88.01.</li><li>Compiler's note: text on following page.</li><li>Compiler's note: read from left to right.</li><li>Compiler's note: 9903.88.02.</li>
 <div class="misc_title">SUBCHAPTER XVI</div>Compiler's note: subchapter deleted.`;
+
+  it('keeps name pointers separate from product evidence and scoped to the summary', async () => {
+    html = chapterNote(1, '0101, 0102 and 0103. ?Quoted?');
+    rates.push(
+      {
+        htsno: '9903.94.60',
+        indent: '0',
+        description: 'Products of South <i>Korea</i> and South Korea, heading 0101.',
+      },
+      {
+        htsno: '9903.82.22',
+        indent: '0',
+        description: 'Republic of Korea, the European Union and Papua New Guinea.',
+      },
+      {
+        htsno: '9903.82.23',
+        indent: '0',
+        description: 'South Africa, Nigeria, Russia and Russian Federation, Turkey and Türkiye.',
+      },
+      { htsno: '9903.82', indent: '0', description: 'South Korea' },
+    );
+    const first = success(await call({ code: '0101-21-00-10', countryCode: ' kr ', limit: 1 }));
+    expect(first.countryHeadings).toEqual(
+      ['South Korea', 'Republic of Korea'].map((name) => ({
+        name,
+        headingCount: 1,
+        followUp: {
+          tool: 'usitc_search_hts',
+          arguments: { query: name, codePrefix: '9903', limit: 100 },
+        },
+      })),
+    );
+    expect(first.notices.join(' ')).not.toContain('punctuation');
+    expect(success(await call(first.nextCall!.arguments))).not.toHaveProperty('countryHeadings');
+    expect(success(await call())).not.toHaveProperty('countryHeadings');
+    expect(success(await call({ code: '0101.99.99', countryCode: 'KR' }))).not.toHaveProperty(
+      'countryHeadings',
+    );
+    for (const [countryCode, names] of Object.entries({
+      DE: ['European Union'],
+      NE: [],
+      GN: [],
+      RU: ['Russia', 'Russian Federation'],
+      TR: ['Turkey', 'Türkiye'],
+    })) {
+      expect(
+        success(await call({ countryCode })).countryHeadings?.map((item) => item.name),
+      ).toEqual(names);
+    }
+    const evidence = success(
+      await call({ countryCode: 'KR', view: 'evidence', candidateCode: '9903 94 60' }),
+    );
+    expect(evidence.evidence).toMatchObject([
+      {
+        matchedCode: '0101',
+        matchLevel: 'containing_heading',
+        relation: 'context_only',
+        countryRelation: 'unknown',
+      },
+    ]);
+    const unmapped = success(await call(first.coverage.unmappedFollowUp!.arguments));
+    expect(unmapped.unmappedEvidence).toMatchObject([
+      { matchedCode: '0101', matchLevel: 'containing_heading' },
+    ]);
+    expect(
+      success(await call(unmapped.unmappedEvidence![0]!.followUp.arguments)).notices.join(' '),
+    ).toContain('punctuation');
+  });
+
+  it('preserves both published Côte d’Ivoire spellings as separate navigation entries', async () => {
+    rates.push(
+      {
+        htsno: '9903.01.51',
+        indent: '0',
+        description: 'Articles the product of Côte d`Ivoire or Namibia',
+      },
+      { htsno: '9903.02.15', indent: '0', description: 'Articles the product of Côte d’Ivoire' },
+      { htsno: '9903.02.16', indent: '0', description: 'Côte d`Ivoireland' },
+    );
+    const reply = await call({ countryCode: ' ci ', limit: 1 });
+    const entries = success(reply).countryHeadings;
+    expect(entries).toEqual(
+      ['Côte d’Ivoire', 'Côte d`Ivoire'].map((name) => ({
+        name,
+        headingCount: 1,
+        followUp: {
+          tool: 'usitc_search_hts',
+          arguments: { query: name, codePrefix: '9903', limit: 100 },
+        },
+      })),
+    );
+    expect(text(reply)).toContain('Côte d`Ivoire');
+    expect(success(await call({ countryCode: 'NA' })).countryHeadings).toMatchObject([
+      { name: 'Namibia', headingCount: 1 },
+    ]);
+  });
+
+  it('provides country navigation even with zero commodity candidates', async () => {
+    html = chapterNote(1, 'See the applicable notes.');
+    for (const row of rows) delete row.footnotes;
+    rates = [
+      {
+        htsno: '9903.01.32',
+        indent: '0',
+        description:
+          'Papua New Guinea, Guinea, Guinea-Bissau, Equatorial Guinea and the European Union.',
+      },
+    ];
+    const summary = success(await call({ countryCode: 'GN', limit: 101 }));
+    expect(summary.candidates).toEqual([]);
+    expect(summary.countryHeadings).toMatchObject([{ name: 'Guinea', headingCount: 1 }]);
+    expect(summary.page.effectiveLimit).toBe(100);
+    expect(summary.coverage.status).toBe('partial');
+  });
+
+  it('warns only for returned heading note fragments and preserves their text', async () => {
+    html = chapterNote(1, `See 9903.88.01 ${'x'.repeat(2100)} 9903.82.02?9903.82.26`);
+    const code = '9903.88.01';
+    const listing = success(await call({ code }));
+    const first = success(await call({ code, noteId: listing.passages![0]!.noteId, limit: 1 }));
+    const last = success(await call(first.notesPage!.nextCall!.arguments));
+    for (const page of [listing, first])
+      expect(page.notices.join(' ')).not.toContain('punctuation');
+    expect(last.notesPage?.fragments[0]?.text).toContain('9903.82.02?9903.82.26');
+    expect(last.notices.filter((line) => line.includes('punctuation'))).toHaveLength(1);
+  });
 
   it('keeps the expiry available through unmapped evidence without authorizing it on unreviewed headings', async () => {
     edition = 'unreviewed-edition';
@@ -420,6 +546,10 @@ describe('additional-duty source contract', () => {
       ]);
       const next = success(await call(page.nextCall!.arguments));
       expectSlim(next);
+      expect(page.notices.join(' ')).not.toContain('have expired');
+      const heading = success(await call({ code: '9902.14.25', limit: 1 }));
+      for (const response of [next, heading, success(await call(heading.nextCall!.arguments))])
+        expect(response.notices.filter((line) => line.includes('have expired'))).toHaveLength(1);
       expect(next.candidates).toMatchObject([
         {
           code: '9902.14.25',
@@ -1073,7 +1203,7 @@ describe('additional-duty source contract', () => {
     ]);
     expect(first.coverage).toMatchObject({
       status: 'partial',
-      parserVersion: 'chapter99-4',
+      parserVersion: 'chapter99-5',
       totalNoteBlocks: 8,
       parsedListBlocks: 1,
       unresolvedReferenceBlocks: 2,

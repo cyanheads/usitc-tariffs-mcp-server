@@ -103,6 +103,14 @@ export const browseChapterTool = tool('usitc_browse_chapter', {
   enrichmentTrailer,
   errors: [
     {
+      reason: 'operation_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'The USITC operation exceeded its 45-second budget.',
+      recovery: 'USITC did not answer in time. Repeat the same call.',
+      retryable: true,
+      thrownBy: 'service',
+    },
+    {
       reason: 'invalid_code',
       code: JsonRpcErrorCode.ValidationError,
       when: 'Chapter is 0 or 00, outside 01–99.',

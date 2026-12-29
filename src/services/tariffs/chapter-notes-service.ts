@@ -7,7 +7,11 @@ import { conflict } from '@cyanheads/mcp-ts-core/errors';
 import { listChapterReferences } from '../reference/reference-service.js';
 import type { Source } from '../usitc/types.js';
 import type { UsitcService } from '../usitc/usitc-service.js';
-import { type ChapterNotePassage, parseChapterNoteDocument } from './chapter-note-document.js';
+import {
+  type ChapterNotePassage,
+  noteNotices,
+  parseChapterNoteDocument,
+} from './chapter-note-document.js';
 import { digestValue, type PageCursor, packPage, shortDigest } from './pagination.js';
 
 const TTL_MS = 15 * 60_000;
@@ -128,7 +132,7 @@ export async function browseChapterNotes(
         view: 'notes' as const,
         release,
         source: publishedSource,
-        notices,
+        notices: noteNotices(notices, notes),
         chapter,
         documents: collection.documents,
         notes,

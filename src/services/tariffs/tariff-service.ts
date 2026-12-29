@@ -4,6 +4,7 @@
  */
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { conflict, validationError } from '@cyanheads/mcp-ts-core/errors';
+import { suspensionNotices } from '../chapter99/chapter99-context.js';
 import {
   assessCountry,
   isInputCode,
@@ -139,7 +140,11 @@ export class TariffService {
         build: (selected, page) => ({
           release: snapshot.release,
           source: snapshot.source,
-          notices: snapshot.notices,
+          notices: suspensionNotices(
+            snapshot.notices,
+            snapshot.release.name,
+            selected.map((row) => row.htsno),
+          ),
           query,
           ...(codePrefix && { codePrefix }),
           context: 'flat_search_matches' as const,
@@ -197,7 +202,11 @@ export class TariffService {
         build: (selected, page) => ({
           release: snapshot.release,
           source: snapshot.source,
-          notices: snapshot.notices,
+          notices: suspensionNotices(
+            snapshot.notices,
+            snapshot.release.name,
+            selected.map((row) => row.htsno),
+          ),
           code: normalized.code,
           found: nodes.length > 0,
           ...(scope[0] && { rootId: scope[0].nodeId }),
@@ -239,7 +248,11 @@ export class TariffService {
         build: (selected, page) => ({
           release: snapshot.release,
           source: snapshot.source,
-          notices,
+          notices: suspensionNotices(
+            notices,
+            snapshot.release.name,
+            selected.map((row) => row.code),
+          ),
           chapter,
           headings: selected,
           page,
@@ -263,7 +276,7 @@ export class TariffService {
     return {
       release: snapshot.release,
       source: snapshot.source,
-      notices: snapshot.notices,
+      notices: suspensionNotices(snapshot.notices, snapshot.release.name, [row?.htsno]),
       code: normalized.code,
       found: row !== undefined,
       ...(row && { row }),

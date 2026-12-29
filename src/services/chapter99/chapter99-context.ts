@@ -53,6 +53,51 @@ register(
 9210 9280 9401-9407 9431-9433 9440-9445 9450-9455 9460-9469 9601-9603`,
 );
 
+const EXPIRY = 'The provisions of this subchapter have expired.';
+
+function verifiedII(release: string) {
+  return (
+    release === chapter99SubchapterIISourceEdition ||
+    verifiedChapter99SubchapterIIEditions.includes(release)
+  );
+}
+
+/**
+ * Evaluate only rows on the returned page. Tariff views lack the notes feed, so only
+ * the edition whose compiler text was reviewed can quote it without live evidence.
+ */
+export function suspensionNotices(
+  notices: string[],
+  release: string,
+  codes: (string | undefined)[],
+  context?: ReturnType<typeof chapter99Context>,
+) {
+  const selected = codes.filter((code): code is string => !!code?.startsWith('9902'));
+  if (!selected.length) return notices;
+  if (!verifiedII(release)) {
+    // Indexed pages already carry the edition-specific unverified membership warning.
+    return context
+      ? notices
+      : [
+          ...notices,
+          'Status of 9902 provisions is unchecked. Use usitc_check_additional_duties with view "unmapped" and a published base commodity code to read unscoped compiler notices.',
+        ];
+  }
+  const hasExpiry = context
+    ? context.expiry.length > 0
+    : release === chapter99SubchapterIISourceEdition;
+  const members = hasExpiry
+    ? selected.filter((code) => reviewed.get(code.replaceAll('.', '')) === 'II').length
+    : 0;
+  const unchecked =
+    'Status is unchecked for 9902 rows without verified Subchapter II membership and expiry text.';
+  if (!members) return [...notices, unchecked];
+  return [
+    ...notices,
+    `Subchapter II compiler’s note for verified 9902 headings: “${EXPIRY}” Published rates do not establish applicability.${members < selected.length ? ` ${unchecked}` : ''}`,
+  ];
+}
+
 /** Only published headings in a verified subchapter can make its code-free notices reachable. */
 export function chapter99Context(
   release: string,
@@ -60,9 +105,7 @@ export function chapter99Context(
   passages: readonly NotePassage[],
 ) {
   const verified = {
-    II:
-      release === chapter99SubchapterIISourceEdition ||
-      verifiedChapter99SubchapterIIEditions.includes(release),
+    II: verifiedII(release),
     III:
       release === chapter99SubchapterIIISourceEdition ||
       verifiedChapter99SubchapterIIIEditions.includes(release),
@@ -82,11 +125,7 @@ export function chapter99Context(
     if (!passage.codeMentions.length && passage.subchapter && reachable.has(passage.subchapter)) {
       notices.add(passage.noteId);
       // Editorial directions in III never qualify an individual candidate.
-      if (
-        passage.subchapter === 'II' &&
-        passage.text.includes('The provisions of this subchapter have expired.')
-      )
-        expiry.push(passage);
+      if (passage.subchapter === 'II' && passage.text.includes(EXPIRY)) expiry.push(passage);
     } else unscoped.push(passage);
   }
   return { verified, headings, subchapters, notices, unscoped, expiry };

@@ -5,7 +5,10 @@
 import { createHash } from 'node:crypto';
 import { serviceUnavailable, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5';
+import { visibleDescription } from '../tariffs/rank-search-rows.js';
 import { chapter99Context } from './chapter99-context.js';
+import { containingHeadings } from './containing-headings.js';
+import { countCountryNames } from './country-headings.js';
 
 type Node = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -64,6 +67,7 @@ export interface Chapter99Coverage {
 export interface Chapter99Index extends Chapter99Source {
   byId: Map<string, NotePassage>;
   context: ReturnType<typeof chapter99Context>;
+  countryCounts: Map<string, number>;
   coverage: Chapter99Coverage;
   descriptions: Map<string, string[]>;
   links: ExplicitListLink[];
@@ -76,7 +80,7 @@ export interface Chapter99Evidence {
   countryRelation: 'named' | 'unknown' | 'different_country' | 'not_requested';
   kind: 'explicit_list_link' | 'same_passage_mention' | 'compiler_notice';
   matchedCode: string;
-  matchLevel: 'exact' | 'rate_line' | 'statistical_subset';
+  matchLevel: 'exact' | 'rate_line' | 'statistical_subset' | 'containing_heading';
   noteId: string;
   noteLocator: string;
   relation: 'inclusion_candidate' | 'exclusion_or_exception' | 'context_only';
@@ -119,6 +123,7 @@ const BLOCKS = new Set([
 ]);
 const GRAMMARS = [
   'exact_code_tokens',
+  'containing_heading',
   'heading_description',
   'same_note_enumeration',
   'same_subdivision_table',
@@ -147,6 +152,10 @@ function ownText(node: Node): string {
 
 function codes(text: string): string[] {
   return [...new Set([...text.matchAll(CODE)].map((match) => match[0].replaceAll('.', '')))];
+}
+
+function noteCodes(text: string): string[] {
+  return [...codes(text), ...containingHeadings(text, 'note')];
 }
 
 function chapter99Headings(digits: readonly string[]): string[] {
@@ -248,6 +257,8 @@ export function buildChapter99Index(
       ...(subdivision && { subdivision }),
     };
     const noteId = `${source.release}:${sourceId}:${recognized ? key(location) : `${subchapter ?? 'chapter'}:ambiguous`}:${ordinal}:${digest(text).slice(0, 16)}`;
+    const codeMentions = noteCodes(text);
+    const eligible = new Set(codeMentions);
     passages.push({
       ...location,
       noteId,
@@ -255,8 +266,10 @@ export function buildChapter99Index(
       text,
       locatorStatus: recognized ? 'recognized' : 'ambiguous',
       noteLocator: `${subchapter ? `Subchapter ${subchapter}` : 'Chapter 99'} ${section} ${noteNumber ?? 'unlocated'}${subdivision ? `(${subdivision})` : ''}; block ${ordinal}`,
-      codeMentions: codes(text),
-      listCodes: [...new Set(listCodes)].filter((code) => !code.startsWith('99')),
+      codeMentions,
+      listCodes: [...new Set(listCodes)].filter(
+        (code) => !code.startsWith('99') && eligible.has(code),
+      ),
       compilerNotice: /compiler[’']?s?\s+note/i.test(text),
       statusMention: STATUS_MENTION.test(text),
     });
@@ -337,9 +350,9 @@ export function buildChapter99Index(
       }
       if (BLOCKS.has(node.tagName)) text += '\n';
       if (node.tagName === 'td' || node.tagName === 'th') {
-        const cell = ownText(node).trim();
-        const exact = codes(cell);
-        if (exact.length === 1 && cell.replaceAll('.', '') === exact[0]) listCodes.push(exact[0]);
+        const exact = codes(direct);
+        if (exact.length === 1 && direct.replaceAll('.', '') === exact[0]) listCodes.push(exact[0]);
+        else if (/^\d{4}(?:\.?\d{2})?$/.test(direct)) listCodes.push(direct.replaceAll('.', ''));
       }
     }
     for (const child of node.childNodes) visit(child);
@@ -511,11 +524,14 @@ export function buildChapter99Index(
   const linked = new Set(deduplicatedLinks.map((link) => link.listNoteId));
   const headings = new Set<string>();
   const descriptions = new Map<string, string[]>();
+  const countryCounts = new Map<string, number>();
   for (const [heading, row] of rates) {
     signal?.throwIfAborted();
     if (heading.length !== 8 || !heading.startsWith('99')) continue;
     headings.add(heading);
-    for (const code of codes(row.description)) {
+    const visible = visibleDescription(row.description);
+    if (heading.startsWith('9903')) countCountryNames(countryCounts, visible);
+    for (const code of [...codes(row.description), ...containingHeadings(visible, 'description')]) {
       if (code.startsWith('99')) continue;
       const entries = descriptions.get(code) ?? [];
       entries.push(heading);
@@ -528,13 +544,14 @@ export function buildChapter99Index(
     ...source,
     byId: new Map(passages.map((passage) => [passage.noteId, passage])),
     context,
+    countryCounts,
     descriptions,
     passages,
     links: deduplicatedLinks,
     mentions,
     coverage: {
       status: 'partial',
-      parserVersion: 'chapter99-4',
+      parserVersion: 'chapter99-5',
       sourceDigest: source.sourceDigest,
       supportedGrammar: GRAMMARS,
       totalNoteBlocks: passages.length,
@@ -547,7 +564,7 @@ export function buildChapter99Index(
       ambiguousBlocks: passages.filter((passage) => passage.locatorStatus === 'ambiguous').length,
       limitations: [
         ...(unverifiedWarning ? [unverifiedWarning] : []),
-        'Exact 8/10-digit mentions in notes and heading descriptions and bounded same-note list links are indexed. Chapter and reviewed subchapter context does not establish applicability.',
+        'Indexed references include exact 8/10-digit mentions, 4/6-digit entries in note lists and explicit heading descriptions, and bounded same-note list links. Chapter and reviewed subchapter context does not establish applicability.',
         'DOM nesting does not establish legal hierarchy; conflicting labels remain ambiguous.',
         'Product-independent provisions, ranges, external annexes, derivative/content tests and legal applicability are not determined.',
         'Country scope recognizes reviewed positive products-of-China or Canada phrasing, including a leading heading-only exception or a repeated country in a positive list clause; other or qualified wording remains unknown.',
@@ -579,9 +596,7 @@ export function findChapter99Evidence(
     (!/^\d{8}$/.test(input.verifiedBase8) || !input.code.startsWith(input.verifiedBase8))
   )
     throw new Error('Verified rate-line parent must be the matching 8-digit code.');
-  const matched = new Map<string, 'exact' | 'rate_line' | 'statistical_subset'>([
-    [input.code, 'exact'],
-  ]);
+  const matched = new Map<string, Chapter99Evidence['matchLevel']>([[input.code, 'exact']]);
   if (input.code.length === 10 && input.verifiedBase8)
     matched.set(input.verifiedBase8, 'rate_line');
   if (input.code.length === 8)
@@ -589,6 +604,7 @@ export function findChapter99Evidence(
       for (const code of keys.keys())
         if (code.length === 10 && code.startsWith(input.code))
           matched.set(code, 'statistical_subset');
+  for (const length of [4, 6]) matched.set(input.code.slice(0, length), 'containing_heading');
   const evidence: Chapter99Evidence[] = [];
   const descriptions = [...matched].flatMap(([matchedCode, matchLevel]) =>
     (index.descriptions.get(matchedCode) ?? []).map((sourceCode) => ({
@@ -633,11 +649,10 @@ export function findChapter99Evidence(
           statusMention: target.statusMention,
         };
       }
+      const inList =
+        links.length > 0 && noteCodes(withoutCompilerNotices(passage.text)).includes(matchedCode);
       for (const link of links) {
-        const relation =
-          codes(withoutCompilerNotices(passage.text)).includes(matchedCode) && !link.qualified
-            ? 'inclusion_candidate'
-            : 'context_only';
+        const relation = inList && !link.qualified ? 'inclusion_candidate' : 'context_only';
         evidence.push(record(passage, link.heading, relation, 'product_list', link));
         if (passage.compilerNotice)
           evidence.push({
@@ -663,7 +678,7 @@ export function findChapter99Evidence(
         const exceptionHeadings = passage.text
           .split(CLAUSE_BREAK)
           .filter((clause) => EXCEPTION.test(clause))
-          .map(codes)
+          .map(noteCodes)
           .filter((mentions) => mentions.includes(matchedCode))
           .map(chapter99Headings);
         const relation = (heading?: string) =>

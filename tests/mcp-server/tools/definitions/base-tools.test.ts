@@ -123,6 +123,75 @@ afterEach(async () => {
 });
 
 describe('base tariff tool contracts', () => {
+  it('keeps published suspension cells verbatim and never requests chapter notes', async () => {
+    edition = '2026HTSRev24';
+    rows = [{ htsno: '9902.14.25', indent: '0', description: 'Work footwear', general: 'Free' }];
+    const duty = await drive(runToolContract(tools.duty, { code: '9902-14-25' }));
+    assertTwin(duty);
+    expect(tools.duty.output.parse(duty.structuredContent).row?.resolvedRates.general).toEqual({
+      state: 'published',
+      text: 'Free',
+    });
+    expect(requests.some((request) => request.pathname.endsWith('Notes'))).toBe(false);
+  });
+
+  it('distinguishes verified rows from gaps within one mixed page notice', async () => {
+    edition = '2026HTSRev24';
+    rows = ['9902.14.25', '9902.99.99', '9903.01.32'].map((htsno) => ({
+      htsno,
+      indent: '0',
+      description: 'Footwear',
+    }));
+    const reply = await drive(runToolContract(tools.search, { query: 'footwear' }));
+    assertTwin(reply);
+    const notices = tools.search.output.parse(reply.structuredContent).notices;
+    expect(notices.filter((line) => line.includes('9902'))).toEqual([
+      expect.stringMatching(/verified 9902 headings.*have expired.*unchecked/),
+    ]);
+  });
+
+  it('quotes the reviewed expiry once per selected page across tariff views', async () => {
+    edition = '2026HTSRev24';
+    const code = '9902.14.25';
+    rows = [code, '9902.14.26'].map((htsno) => ({
+      htsno,
+      indent: '0',
+      description: 'Work footwear',
+      general: 'Free',
+    }));
+    const query = { query: 'footwear', limit: 1 };
+    const first = await drive(runToolContract(tools.search, query));
+    const cursor = tools.search.output.parse(first.structuredContent).page.nextCursor;
+    expect(cursor).toBeDefined();
+    for (const reply of [
+      first,
+      await drive(runToolContract(tools.search, { ...query, cursor })),
+      await drive(runToolContract(tools.duty, { code })),
+      await drive(runToolContract(tools.heading, { code: '9902' })),
+      await drive(runToolContract(tools.browse, { chapter: '99' })),
+    ]) {
+      assertTwin(reply);
+      expect(text(reply).match(/The provisions of this subchapter have expired\./g)).toHaveLength(
+        1,
+      );
+    }
+  });
+
+  it.each([
+    ['edition-A', '9902.14.25', 'unmapped'],
+    ['2026HTSRev24', '9902.99.99', 'unchecked'],
+  ])('flags unchecked 9902 status on %s for %s', async (release, code, hint) => {
+    edition = release;
+    rows = [{ htsno: code, indent: '0', description: 'Footwear', general: 'Free' }];
+    const reply = await drive(runToolContract(tools.duty, { code }));
+    assertTwin(reply);
+    expect(text(reply)).toContain(hint);
+    expect(text(reply)).not.toContain('have expired');
+    const miss = await drive(runToolContract(tools.duty, { code: '9902.01.01' }));
+    assertTwin(miss);
+    expect(text(miss)).not.toContain(hint);
+  });
+
   it.each([
     ['2026HTSRev21', 'listed'],
     ['2026HTSRev23', 'listed'],

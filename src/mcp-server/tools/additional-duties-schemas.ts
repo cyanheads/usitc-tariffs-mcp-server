@@ -57,13 +57,13 @@ const evidenceSchema = z
       .string()
       .optional()
       .describe(
-        'Matched commodity code in canonical dotted form (NNNN.NN.NN or NNNN.NN.NN.NN), absent for compiler context without a commodity match.',
+        'Matched heading, subheading or commodity in canonical form (4, 6, 8 or 10 digits), absent for compiler context without a commodity match.',
       ),
     matchLevel: z
-      .enum(['exact', 'rate_line', 'statistical_subset'])
+      .enum(['exact', 'rate_line', 'statistical_subset', 'containing_heading'])
       .optional()
       .describe(
-        'Exact, verified parent or narrower statistical reference. Absent for compiler context without a match and ancestor footnotes outside the inherited rate source.',
+        'Exact, verified rate line, narrower statistical reference or listed four- or six-digit prefix. Absent for compiler context without a match and ancestor footnotes outside the inherited rate source.',
       ),
     noteId: z.string().optional().describe('Complete supporting passage identifier.'),
     noteLocator: z
@@ -249,6 +249,36 @@ export const additionalDutiesOutputSchema = z.object({
     .array(z.string())
     .describe('Legal, qualification and arithmetic questions not determined.'),
   guidance: z.string().optional().describe('Actionable follow-up for an exact base miss.'),
+  countryHeadings: z
+    .array(
+      z
+        .object({
+          name: z.string().describe('Country or group name in published descriptions.'),
+          headingCount: z
+            .number()
+            .int()
+            .describe('Distinct eight-digit 9903 headings mentioning this complete name.'),
+          followUp: z
+            .object({
+              tool: z.literal('usitc_search_hts').describe('Search descriptions by keyword.'),
+              arguments: z
+                .object({
+                  query: z.string().describe('Published name to search for.'),
+                  codePrefix: z.literal('9903').describe('Restrict search to the 9903 prefix.'),
+                  limit: z.number().int().describe('Search page size.'),
+                })
+                .describe('Executable keyword search arguments.'),
+            })
+            .describe('Search may include other keyword matches or require pagination.'),
+        })
+        .describe(
+          'Research pointer only. Mentions may include exceptions or terminated provisions.',
+        ),
+    )
+    .optional()
+    .describe(
+      'Matching country names on the first candidates page for a found commodity with countryCode. An empty list means no reviewed spelling matched, without determining applicability.',
+    ),
   countryFilter: z
     .object({
       mode: z

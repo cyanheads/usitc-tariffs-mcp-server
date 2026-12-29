@@ -98,6 +98,19 @@ afterEach(async () => {
 });
 
 describe('chapter browsing', () => {
+  it('warns only on pages with punctuation loss in section or chapter text', async () => {
+    sectionHtml = section85.replace('Unnumbered', '?Quoted?');
+    chapterHtml += '<div class="misc_paragraph">A garment?s sleeve</div>';
+    const first = assertParity(await callNotes('85', 1));
+    const second = assertParity(await callNotes('85', 1, first.page.nextCursor));
+    const last = assertParity(await callNotes('85', 1, second.page.nextCursor));
+    expect(first.notes?.[0]?.text).toContain('?Quoted?');
+    expect(last.notes?.[0]?.text).toContain('garment?s');
+    for (const page of [first, last, assertParity(await callNotes())])
+      expect(page.notices.filter((line) => line.includes('punctuation'))).toHaveLength(1);
+    expect(second.notices.join(' ')).not.toContain('punctuation');
+  });
+
   it('defaults to the original headings response and reads only the tariff export', async () => {
     const response = await drive(runToolContract(browse, { chapter: '85', limit: 1 }));
     expect(response.isError).toBeUndefined();

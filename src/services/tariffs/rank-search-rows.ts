@@ -5,7 +5,8 @@
 import { defaultTreeAdapter, parseFragment } from 'parse5';
 import type { TariffRow } from '../usitc/types.js';
 
-function visibleDescription(description: string): string {
+/** Decode visible inline text without introducing matches from source markup. */
+export function visibleDescription(description: string): string {
   if (!/[<&]/.test(description)) return description;
 
   const nodes = parseFragment(description).childNodes.reverse();

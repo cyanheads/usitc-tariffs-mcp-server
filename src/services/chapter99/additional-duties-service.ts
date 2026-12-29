@@ -26,6 +26,7 @@ import {
 } from '../tariffs/pagination.js';
 import type { Source, TariffRow } from '../usitc/types.js';
 import type { UsitcEditionSession, UsitcService } from '../usitc/usitc-service.js';
+import { suspensionNotices } from './chapter99-context.js';
 import {
   buildChapter99Index,
   type Chapter99Evidence,
@@ -36,6 +37,7 @@ import {
   STATUS_MENTION,
 } from './chapter99-index.js';
 import { pageChapter99Note, selectHeadingPassages } from './chapter99-passages.js';
+import { countryHeadings } from './country-headings.js';
 
 const TOOL = 'usitc_check_additional_duties';
 const TTL_MS = 15 * 60_000;
@@ -458,7 +460,7 @@ export class AdditionalDutiesService {
       const result = {
         ...envelope,
         normalization,
-        ...pageChapter99Note(completed.index, noteId, identity, follow),
+        ...pageChapter99Note(completed.index, noteId, identity, follow, envelope.notices),
       };
       return { result, notice: undefined };
     }
@@ -508,6 +510,9 @@ export class AdditionalDutiesService {
       return { result, notice: undefined };
     }
     const summary = summaryPage && {
+      ...(args.countryCode && {
+        countryHeadings: countryHeadings(completed.index.countryCounts, args.countryCode),
+      }),
       normalization,
       baseLine: {
         code: args.code,
@@ -548,6 +553,12 @@ export class AdditionalDutiesService {
       build: (selected, page) => ({
         ...envelope,
         ...summary,
+        notices: suspensionNotices(
+          envelope.notices,
+          assembled.release.name,
+          selected.map((item) => (item.headingResolved ? item.code : undefined)),
+          context,
+        ),
         view: 'candidates' as const,
         sourceUrl: completed.ratesSourceUrl,
         candidates: selected,
@@ -670,7 +681,7 @@ export class AdditionalDutiesService {
         result: {
           ...envelope,
           normalization: { charset: completed.charset, textRule: TEXT_RULE },
-          ...pageChapter99Note(completed.index, args.noteId, identity, follow),
+          ...pageChapter99Note(completed.index, args.noteId, identity, follow, envelope.notices),
         },
         notice: undefined,
       };
@@ -681,6 +692,12 @@ export class AdditionalDutiesService {
       build: (selected, page) => ({
         ...envelope,
         view: 'passages' as const,
+        notices: suspensionNotices(
+          envelope.notices,
+          assembled.release.name,
+          completed.index.context.headings.has(digits) ? [digits] : [],
+          completed.index.context,
+        ),
         passages: selected,
         page,
         ...(page.nextCursor && {
