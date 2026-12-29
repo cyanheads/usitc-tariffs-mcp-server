@@ -1,9 +1,10 @@
 /**
- * @fileoverview Edition-pinned HTS decoder tables and published release metadata.
+ * @fileoverview HTS decoder tables, published editions and their Change Records.
  * @module mcp-server/tools/definitions/list-reference.tool
  */
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { listChanges } from '../../../services/reference/list-changes.js';
 import { pageNotice, readCursor } from '../../../services/tariffs/pagination.js';
 import { TariffService } from '../../../services/tariffs/tariff-service.js';
 import { releaseMetadataSchema } from '../../../services/usitc/types.js';
@@ -64,6 +65,19 @@ const referenceItemSchema = z
         ...releaseMetadataSchema.shape,
       })
       .describe('Published edition metadata from source.scheduleUrl.'),
+    z
+      .object({
+        kind: z.literal('change').describe('One row of the selected Change Record.'),
+        item: z.string().describe('Published item changed, including references to notes.'),
+        nature: z.string().describe('Nature of change as published.'),
+        effectiveDate: z.string().describe('Published effective date or marker such as N/A.'),
+        source: z.string().describe('Authority or other value in the Source column.'),
+        revision: z
+          .string()
+          .optional()
+          .describe('Published Edition cell when the record has that column.'),
+      })
+      .describe('A published change, in document order including repeated items.'),
   ])
   .describe('One record from the selected reference topic.');
 const reviewedSource = {
@@ -117,27 +131,31 @@ const decoderSchema = z.union([
     .describe('Quantity-unit provenance.'),
 ]);
 
+const topic = z.enum(['identifiers', 'spi', 'chapters', 'units', 'releases', 'changes']);
+
 /** Decode terms without presenting the bundled SPI table as current country eligibility. */
 export const listReferenceTool = tool('usitc_list_reference', {
   title: 'Decode HTS references and published editions',
   description:
-    'List accepted identifier formats, edition-pinned Special Program Indicators, chapter/section navigation labels, quantity units or published release metadata. Program names are decoded separately from country membership, which remains unknown without independently verified lists. Release records identify published editions but do not enable historical tariff lookup. Follow nextCursor for all entries.',
+    'List identifier formats, edition-pinned Special Program Indicators, chapter and section labels, quantity units, published releases or the legal and statistical changes in an edition’s Change Record. Program names do not establish country membership. Use releases to find an edition name for changes. Historical tariff lookup is unavailable. Follow nextCursor for all entries.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
-    topic: z
-      .enum(['identifiers', 'spi', 'chapters', 'units', 'releases'])
-      .describe('Reference table to retrieve.'),
+    topic: topic.describe('Reference table to retrieve. Only changes accepts edition.'),
+    edition: z
+      .string()
+      .optional()
+      .describe(
+        'For changes only, the exact name from releases, e.g. 2025HTSBasic. Omit for the current edition.',
+      ),
     ...paginationInputShape(25),
   }),
   output: z.object({
     ...metadataShape,
-    topic: z
-      .enum(['identifiers', 'spi', 'chapters', 'units', 'releases'])
-      .describe('Requested decoder or metadata topic.'),
+    topic: topic.describe('Requested reference topic.'),
     decoder: decoderSchema
       .optional()
       .describe(
-        'Page provenance for chapters, spi and units. Omitted for identifiers and releases.',
+        'Page provenance for chapters, spi and units. Omitted for identifiers, releases and changes.',
       ),
     items: z
       .array(referenceItemSchema)
@@ -148,6 +166,30 @@ export const listReferenceTool = tool('usitc_list_reference', {
   enrichmentTrailer,
   errors: [
     {
+      reason: 'invalid_edition',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'Edition is not a published release name or was supplied for a topic other than changes.',
+      recovery:
+        'Omit edition or use topic changes with a name from usitc_list_reference topic releases.',
+      thrownBy: 'service',
+    },
+    {
+      reason: 'pdf_unreadable',
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      when: 'The Change Record is unreadable, incomplete or for another edition.',
+      recovery: 'Open the source URL to inspect the published Change Record.',
+      retryable: false,
+      thrownBy: 'service',
+    },
+    {
+      reason: 'operation_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'The USITC operation exceeded its 45-second budget.',
+      recovery: 'USITC did not answer in time. Repeat the same call.',
+      retryable: true,
+      thrownBy: 'service',
+    },
+    {
       reason: 'invalid_cursor',
       code: JsonRpcErrorCode.ValidationError,
       when: 'Cursor tool, topic or normalized arguments differ.',
@@ -157,7 +199,7 @@ export const listReferenceTool = tool('usitc_list_reference', {
     {
       reason: 'cursor_expired',
       code: JsonRpcErrorCode.Conflict,
-      when: 'Reference edition, decoder digest or saved release snapshot is unavailable.',
+      when: 'The edition, Change Record or decoder changed, or the release snapshot expired.',
       recovery: 'Repeat usitc_list_reference without cursor to obtain current reference entries.',
       thrownBy: 'service',
     },
@@ -170,16 +212,20 @@ export const listReferenceTool = tool('usitc_list_reference', {
     },
   ],
   async handler(input, ctx) {
-    const cursor = readCursor(input.cursor, 'usitc_list_reference', {
-      topic: input.topic,
-      limit: input.limit,
-    });
-    const { result, notice } = await new TariffService(getUsitcService()).reference(
-      input.topic,
-      input.limit,
-      cursor,
-      ctx,
-    );
+    const edition = input.edition?.trim() || undefined;
+    if (edition && input.topic !== 'changes')
+      throw ctx.fail('invalid_edition', 'Only topic changes accepts edition.');
+    const { topic, limit } = input;
+    const source = getUsitcService();
+    const { result, notice } =
+      topic === 'changes'
+        ? await listChanges(source, edition, limit, input.cursor, ctx)
+        : await new TariffService(source).reference(
+            topic,
+            limit,
+            readCursor(input.cursor, 'usitc_list_reference', { topic, limit }),
+            ctx,
+          );
     ctx.enrich.total(result.page.total);
     const message = pageNotice(notice, input.limit);
     if (message) ctx.enrich.notice(message);

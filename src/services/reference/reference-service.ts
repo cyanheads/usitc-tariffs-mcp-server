@@ -171,11 +171,11 @@ export function normalizeCountryCode(input?: string): string | undefined {
   return value;
 }
 
-/** Preserve commodity language unless the entire search is a supported HTS identifier. */
+/** Normalize before cursor binding. USITC can split typographic possessives into two keywords. */
 export function normalizeSearchQuery(input: string): string {
   const value = input.trim();
   if (isInputCode(value)) return normalizeInputCode(value).code;
-  return value;
+  return value.replaceAll(/[’‘′＇`]/g, "'");
 }
 
 /** A symbol's name is decoded independently of country-list verification. */
@@ -191,7 +191,9 @@ const programs: readonly ProgramReference[] = programNames.map(([symbol, name]) 
   name,
   countryListCoverage: 'unknown',
 }));
-const programBySymbol = new Map(programs.map((program) => [program.symbol, program]));
+const programBySymbol = new Map<string, { name: string; note: number | null }>(
+  programNames.map(([symbol, name, note]) => [symbol, { name, note }]),
+);
 
 /**
  * Complete reviewed symbol decoder; no country relationship has been independently verified.
@@ -324,6 +326,7 @@ export interface SpecialProgram {
   countryListCoverage: 'unknown';
   countryRelation: 'unknown' | 'not_requested';
   name?: string;
+  noteFollowUp?: { tool: 'usitc_get_general_note'; arguments: { note: number } };
   recognized: boolean;
   symbol: string;
 }
@@ -383,6 +386,9 @@ export function parseSpecialCell(publishedText: string, countryCode?: string): P
         symbol,
         recognized: program !== undefined,
         ...(program ? { name: program.name } : {}),
+        ...(program?.note && {
+          noteFollowUp: { tool: 'usitc_get_general_note', arguments: { note: program.note } },
+        }),
         countryRelation: country ? 'unknown' : 'not_requested',
         countryListCoverage: 'unknown',
       };

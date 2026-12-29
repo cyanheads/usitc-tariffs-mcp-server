@@ -24,7 +24,7 @@ import {
 export const lookupDutyRateTool = tool('usitc_lookup_duty_rate', {
   title: 'Look up published base duty columns',
   description:
-    'Retrieve an eight-digit rate line or exact ten-digit statistical number with all published General, Special and Column 2 cells. An explicit eight-digit row takes precedence; an absent one resolves only through a unique ten-digit source row, retaining its identity. Multiple suffixes stay unresolved. Blank statistical cells inherit only from the matching eight-digit legal ancestor. With countryCode, report edition-matched General Note 3(b) listing; Special-program membership stays unknown. Neither comparison establishes qualification or selects a column. Follow usitc_check_additional_duties for partial Chapter 99 research. For chapter or section note references in chapters 01–98, use usitc_browse_chapter with view notes.',
+    'Retrieve an eight-digit rate line or exact ten-digit statistical number with all published General, Special and Column 2 cells. An explicit eight-digit row takes precedence; an absent one resolves only through a unique ten-digit source row, retaining its identity. Multiple suffixes stay unresolved. Blank statistical cells inherit only from the matching eight-digit legal ancestor. With countryCode, report edition-matched General Note 3(b) listing; Special-program membership stays unknown. Neither comparison establishes qualification or selects a column. Follow usitc_check_additional_duties for partial Chapter 99 research. Use noteFollowUp on a decoded program to read its General Note with usitc_get_general_note. For chapter or section note references in chapters 01–98, use usitc_browse_chapter with view notes.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     code: z
@@ -82,6 +82,14 @@ export const lookupDutyRateTool = tool('usitc_lookup_duty_rate', {
     guidance: z.string().optional().describe('Exact research follow-up for a successful miss.'),
   }),
   errors: [
+    {
+      reason: 'operation_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'The USITC operation exceeded its 45-second budget.',
+      recovery: 'USITC did not answer in time. Repeat the same call.',
+      retryable: true,
+      thrownBy: 'service',
+    },
     {
       reason: 'invalid_code',
       code: JsonRpcErrorCode.ValidationError,

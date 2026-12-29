@@ -33,7 +33,7 @@ export const searchHtsTool = tool('usitc_search_hts', {
       .string()
       .regex(QUERY_INPUT.pattern, QUERY_INPUT.message)
       .describe(
-        'Commodity text or a 4-, 6-, 8- or 10-digit HTS identifier, bare or separated consistently by dots, hyphens or single spaces. Preserve leading zeros. Other inputs, including short numbers and decimals, are keyword searches.',
+        'Commodity text or a 4-, 6-, 8- or 10-digit HTS identifier, bare or separated consistently by dots, hyphens or single spaces. Preserve leading zeros. Other inputs, including short numbers and decimals, are keyword searches. Curly and fullwidth apostrophes, primes and backticks normalize to straight apostrophes.',
       ),
     codePrefix: z
       .string()
@@ -71,6 +71,14 @@ export const searchHtsTool = tool('usitc_search_hts', {
   enrichment: listEnrichment,
   enrichmentTrailer,
   errors: [
+    {
+      reason: 'operation_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'The USITC operation exceeded its 45-second budget.',
+      recovery: 'USITC did not answer in time. Repeat the same call.',
+      retryable: true,
+      thrownBy: 'service',
+    },
     {
       reason: 'invalid_cursor',
       code: JsonRpcErrorCode.ValidationError,

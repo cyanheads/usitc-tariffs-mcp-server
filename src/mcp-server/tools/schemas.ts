@@ -202,6 +202,19 @@ const programSchema = z
       .boolean()
       .describe('Whether the shared edition-pinned decoder recognizes this symbol.'),
     name: z.string().optional().describe('Reviewed program name when recognized.'),
+    noteFollowUp: z
+      .object({
+        tool: z.literal('usitc_get_general_note').describe('Current General Note reader.'),
+        arguments: z
+          .object({
+            note: z.number().int().describe('Dedicated General Note number.'),
+          })
+          .describe('Executable note lookup arguments.'),
+      })
+      .optional()
+      .describe(
+        'Current program text when a dedicated note exists. Does not establish eligibility.',
+      ),
     countryRelation: z
       .enum(['unknown', 'not_requested'])
       .describe('Country membership is unverified, never presumed eligible.'),

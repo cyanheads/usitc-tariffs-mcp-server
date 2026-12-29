@@ -23,6 +23,7 @@ describe('server entry point', () => {
           tools: expect.arrayContaining([
             expect.objectContaining({ name: 'usitc_search_hts' }),
             expect.objectContaining({ name: 'usitc_lookup_duty_rate' }),
+            expect.objectContaining({ name: 'usitc_get_general_note' }),
           ]),
         }),
       ],
