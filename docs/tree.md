@@ -1,6 +1,6 @@
 # usitc-tariffs-mcp-server - Directory Structure
 
-Generated on: 2026-12-26 14:32:12
+Generated on: 2026-12-29 04:33:50
 
 ```text
 usitc-tariffs-mcp-server/
@@ -135,7 +135,6 @@ usitc-tariffs-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   ├── tree.ts
 │   ├── verify-chapter99.ts
@@ -155,6 +154,7 @@ usitc-tariffs-mcp-server/
 │   │       ├── definitions/
 │   │       │   ├── browse-chapter.tool.ts
 │   │       │   ├── check-additional-duties.tool.ts
+│   │       │   ├── get-general-note.tool.ts
 │   │       │   ├── get-heading.tool.ts
 │   │       │   ├── list-reference.tool.ts
 │   │       │   ├── lookup-duty-rate.tool.ts
@@ -167,16 +167,22 @@ usitc-tariffs-mcp-server/
 │   │   │   ├── additional-duties-service.ts
 │   │   │   ├── chapter99-context.ts
 │   │   │   ├── chapter99-index.ts
-│   │   │   └── chapter99-passages.ts
+│   │   │   ├── chapter99-passages.ts
+│   │   │   ├── containing-headings.ts
+│   │   │   └── country-headings.ts
 │   │   ├── reference/
+│   │   │   ├── change-record.ts
 │   │   │   ├── chapter-data.ts
 │   │   │   ├── iso-countries.ts
+│   │   │   ├── list-changes.ts
 │   │   │   ├── program-data.ts
 │   │   │   ├── reference-service.ts
 │   │   │   └── statistical-units.ts
 │   │   ├── tariffs/
 │   │   │   ├── chapter-note-document.ts
 │   │   │   ├── chapter-notes-service.ts
+│   │   │   ├── general-note-search.ts
+│   │   │   ├── general-note-service.ts
 │   │   │   ├── heading-tree.ts
 │   │   │   ├── pagination.ts
 │   │   │   ├── rank-search-rows.ts
@@ -192,6 +198,7 @@ usitc-tariffs-mcp-server/
 │   │   │   └── official-structure.ts
 │   │   ├── tariffs/
 │   │   │   └── base-rows.ts
+│   │   ├── pdf.ts
 │   │   └── tool-harness.ts
 │   ├── fuzz/
 │   ├── integration/
@@ -200,7 +207,12 @@ usitc-tariffs-mcp-server/
 │   │       └── definitions/
 │   │           ├── base-tools.test.ts
 │   │           ├── browse-chapter-notes.tool.test.ts
-│   │           └── check-additional-duties.tool.test.ts
+│   │           ├── change-record.tool.test.ts
+│   │           ├── check-additional-duties.tool.test.ts
+│   │           ├── get-general-note.tool.test.ts
+│   │           ├── operation-deadline.test.ts
+│   │           ├── pdf-errors.test.ts
+│   │           └── search-punctuation.test.ts
 │   ├── prompts/
 │   ├── resources/
 │   ├── scripts/
@@ -209,15 +221,19 @@ usitc-tariffs-mcp-server/
 │   │   └── verify-general-note-3.test.ts
 │   ├── services/
 │   │   ├── chapter99/
-│   │   │   └── chapter99-index.test.ts
+│   │   │   ├── chapter99-index.test.ts
+│   │   │   └── containing-headings.test.ts
 │   │   ├── reference/
+│   │   │   ├── general-note-follow-ups.test.ts
 │   │   │   ├── input-patterns.test.ts
 │   │   │   └── reference-service.test.ts
 │   │   ├── tariffs/
+│   │   │   ├── general-note-search.test.ts
 │   │   │   ├── heading-tree.test.ts
 │   │   │   ├── pagination.test.ts
 │   │   │   └── reply-node.test.ts
 │   │   └── usitc/
+│   │       ├── pdf-requests.test.ts
 │   │       ├── user-agent.test.ts
 │   │       └── usitc-service.test.ts
 │   ├── skills/

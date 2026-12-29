@@ -2,9 +2,9 @@
 
 **Server:** @cyanheads/usitc-tariffs-mcp-server
 **Version:** 0.4.2
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -44,7 +44,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 
 ## Domain contracts
 
-Six read-only tools are registered in `src/index.ts`, and the published `skills/` tree is served as `skill://` resources; the server defines no resources or prompts of its own. See `docs/design.md` for domain decisions and `README.md` for caller contracts.
+Seven read-only tools are registered in `src/index.ts`, and the published `skills/` tree is served as `skill://` resources; the server defines no resources or prompts of its own. See `docs/design.md` for domain decisions and `README.md` for caller contracts.
 
 - `usitc_search_hts` returns flat matches. Apply `codePrefix` before ranking commodity text by distinct visible whole words. Keep upstream order on ties and for recognized identifiers. Short numeric and decimal queries remain keywords, and no search result resolves ancestry or rates.
 - `usitc_get_heading` reconstructs the complete containing heading before selecting nodes. Unnumbered parents participate in ancestry; verified subchapter titles remain separate source metadata.
@@ -57,7 +57,9 @@ At caller ingress, canonicalize supported bare, dotted, hyphenated and space-sep
 
 Verify Chapter 99 Subchapter II and III schedules independently with `scripts/verify-chapter99.ts` before adding an edition to `verifiedChapter99SubchapterIIEditions` or `verifiedChapter99SubchapterIIIEditions`. Use exact published heading membership. For any unverified subchapter, preserve its unscoped notices in `unmapped` and warn only for the unverified subchapter(s) on every indexed page.
 
-The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. Unset or blank `USITC_USER_AGENT` sends the built-in default `usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)` (version from `package.json`) for the server and edition checks; setting `USITC_USER_AGENT` overrides it with a single-line header value (e.g., `my-org-hts-research/1.0 (+https://example.com)`). No upstream credentials are required. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title. npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
+The fixed-origin USITC client is initialized in `setup()` and disposed in `teardown()`. Unset or blank `USITC_USER_AGENT` sends the built-in default `usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)` (version from `package.json`) for the server and edition checks. USITC can reject custom single-line header values. Clear the override after a 403 and restart to restore the default. No upstream credentials are required. HTTP defaults to stateless sessions. Display identity is `usitc-tariffs-mcp-server` for both `createApp` name and title. npm installation uses `@cyanheads/usitc-tariffs-mcp-server`.
+
+`usitc_get_general_note` returns complete current PDF pages. Keep text search and numeric containment separate from Chapter 99 evidence. `usitc_list_reference` topic `changes` reads the Change Record for a listed edition. Use the PDF’s own identity and release metadata. Never infer historical duty rates from a change row. Preserve page-specific warnings for damaged note punctuation and reviewed Subchapter II expiry. Country-name search pointers do not establish product coverage or change `countryRelation`.
 
 ## Patterns
 
@@ -77,7 +79,7 @@ The search definition in `src/mcp-server/tools/definitions/search-hts.tool.ts` d
 
 Handlers throw — the framework catches, classifies, and formats.
 
-**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. The framework also fills `data.retryable` from the declaration when the failure carries no value. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
+**Recommended: typed error contract.** Declare `errors: [{ reason, code, when, recovery, retryable?, severity?, thrownBy? }]` on `tool()` / `resource()` to receive `ctx.fail(reason, …)` typed against the reason union. TypeScript catches typos at compile time, `data.reason` is auto-populated for observability, linter enforces conformance against the handler body. `recovery` is required (≥ 5 words, lint-validated) — the single source of truth for the agent's next move. The framework puts it on the wire whenever a failure carrying that `reason` arrives without a hint — a bare `ctx.fail('reason')` or a service throw with `data: { reason }` — as `data.recovery.hint`, mirrored into `content[]` text unless the message already contains it verbatim; override with an explicit `{ recovery: { hint: '...' } }` when dynamic runtime context matters. A declared `retryable` reaches the same failures the same way, as `data.retryable`, unless the throw sets its own. Every error envelope also carries `data.requestId`, the id the server's log records for that call carry, and `content[]` closes with `(reason … · request <id>)`. Mark an entry the service layer throws with `thrownBy: 'service'` so `error-contract-unthrown` skips it — lint-only metadata, nothing at runtime reads it. Baseline codes (`InternalError`, `ServiceUnavailable`, `Timeout`, `ValidationError`, `SerializationError`, `RequestCancelled`) bubble freely and don't need declaring.
 
 ```ts
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -122,7 +124,7 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 | Path | Purpose |
 |:---|:---|
 | `src/index.ts` | Tool registration and source-service lifecycle |
-| `src/mcp-server/tools/definitions/` | Six read-only tools |
+| `src/mcp-server/tools/definitions/` | Seven read-only tools |
 | `src/mcp-server/tools/` | Shared response schemas and lossless formatting |
 | `src/services/usitc/` | Fixed-origin HTTP client, edition checks and snapshots |
 | `src/services/tariffs/` | Hierarchy, base rates and pagination |
@@ -162,7 +164,7 @@ Available skills:
 | `add-app-tool` | Scaffold an MCP App tool + paired UI resource |
 | `add-resource` | Scaffold a new resource definition |
 | `add-prompt` | Scaffold a new prompt definition |
-| `add-skill` | Author and validate a skill published in root `skills/` for agents that use the server |
+| `add-skill` | Author a skill the server publishes in root `skills/` for the agents that use it — when one earns its place, structure, validation, delivery |
 | `add-service` | Scaffold a new service integration |
 | `add-test` | Scaffold test file for a tool, resource, or service |
 | `field-test` | Exercise tools/resources/prompts with real inputs, verify behavior, report issues |
@@ -210,7 +212,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging checks for the package author, env-var parity, MCPB exclusions, plugin manifests, and published skills (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree, one `@opentelemetry/api` version for the framework and the OTel SDK (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -271,7 +273,7 @@ security: false                            # optional — true ONLY for a source
 
 **Every release goes through a straight-through release PR** — `git-wrapup`'s "Release PR mode", mode `straight-through`. One release run follows `git-wrapup` then `release-and-publish`: create `release/<version>` before committing, push the stack and open the PR, read checks and code-scanning alerts, then fast-forward `main` locally with `git merge --ff-only`, tag, push, and publish. Never merge through the GitHub UI or `gh pr merge`, and never rewrite pushed commits.
 
-Publish to npm, the MCP Registry, GitHub Releases with the `.mcpb` bundle, and GHCR for `linux/amd64` and `linux/arm64`. Follow `framework-skills/release-and-publish/SKILL.md`, including `APP_VERSION` on the image build. Hosting is separate from package release.
+Publish to npm, the MCP Registry, GitHub Releases with the `.mcpb` bundle, and GHCR for `linux/amd64` and `linux/arm64`. Follow `framework-skills/release-and-publish/SKILL.md`, including `APP_VERSION`, `BUILD_DATE` and `VCS_REF` on the image build. Hosting is separate from package release.
 
 ---
 
@@ -291,7 +293,7 @@ import { getUsitcService } from './services/usitc/usitc-service.js';
 ## Checklist
 
 - [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`). Input transforms are listed using their input types. Output schemas cannot use transforms.
-- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
+- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). Regex/length constraints: declare them plainly on a `readOnlyHint: true` tool, where the framework reads a refused `''` as unset; on a tool that writes, wrap the field in the `blankAsUnset` helper from `add-tool`.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch
