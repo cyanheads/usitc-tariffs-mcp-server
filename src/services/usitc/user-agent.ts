@@ -32,4 +32,4 @@ export function usitcUserAgent(): string {
 
 /** USITC can filter by User-Agent, but the response does not identify the cause. */
 export const USITC_FORBIDDEN_HINT =
-  'USITC may reject the User-Agent. Unset or blank USITC_USER_AGENT sends the built-in default (usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)); set USITC_USER_AGENT to a custom single-line header value such as "my-org-hts-research/1.0 (+https://example.com)" and restart the process.';
+  'Clear USITC_USER_AGENT if set and restart the process to restore the built-in default (usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server)). USITC can reject custom USITC_USER_AGENT values. If you already use the default, check access to hts.usitc.gov.';

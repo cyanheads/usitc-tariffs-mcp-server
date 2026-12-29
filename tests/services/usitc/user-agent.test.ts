@@ -147,6 +147,10 @@ describe('USITC request identity', () => {
       expect(JSON.stringify(reply)).not.toContain(expectedDefaultUserAgent);
       if (status === 403) {
         expect(reply.structuredContent).toMatchObject({
+          error: { data: { recovery: { hint: expect.stringMatching(/^Clear USITC_USER_AGENT/) } } },
+        });
+        expect(text(reply)).not.toContain('example.com');
+        expect(reply.structuredContent).toMatchObject({
           error: {
             data: {
               recovery: {

@@ -33,7 +33,7 @@
     "user_agent": {
       "type": "string",
       "title": "USITC User-Agent",
-      "description": "Optional User-Agent override for hts.usitc.gov (e.g., my-org-hts-research/1.0 (+https://example.com)). Leave blank to send the built-in usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server) default.",
+      "description": "Optional User-Agent override for hts.usitc.gov. USITC can reject custom values. Leave blank to send the built-in usitc-tariffs-mcp-server/{version} (+https://github.com/cyanheads/usitc-tariffs-mcp-server) default.",
       "required": false,
       "default": ""
     }

@@ -19,6 +19,7 @@ import {
   httpErrorFromResponse,
   withRetry,
 } from '@cyanheads/mcp-ts-core/utils';
+import { getDocumentProxy } from 'unpdf';
 import {
   type EditionResult,
   type NotesDocumentSource,
@@ -35,12 +36,15 @@ import { USITC_FORBIDDEN_HINT, usitcUserAgent } from './user-agent.js';
 
 const ORIGIN = 'https://hts.usitc.gov';
 const OPERATION_MS = 45_000;
-const ATTEMPT_MS = 15_000;
+const HEADER_MS = 5_000;
+const BODY_MS = 15_000;
 const METADATA_MS = 60_000;
 const SNAPSHOT_MS = 15 * 60_000;
 const CONSISTENCY_NOTICE =
   'USITC current-view metadata checks cannot detect a silent correction within the same release; source digests and a 15-minute snapshot lifetime bound reuse.';
 const RETRY_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const releaseListSchema = z.array(releaseRecordSchema);
+const tariffRowsSchema = z.array(tariffRecordSchema);
 const HTML_DOCUMENT = /^\s*<(?:!doctype\s+html|html|head|body)[\s>]/i;
 const pacer = createPacer({
   name: 'usitc',
@@ -52,16 +56,18 @@ const pacer = createPacer({
 type NotesRequest = { endpoint: 'getChapterNotes' | 'getSectionNotes'; chapter: string };
 type Request =
   | { endpoint: 'currentRelease' | 'releaseList' }
+  | { endpoint: 'file'; release: string; filename: string }
   | { endpoint: 'search'; keyword: string }
   | { endpoint: 'exportList'; from: string; to: string }
   | NotesRequest;
 type Operation = {
   signal: AbortSignal;
-  callerSignal: AbortSignal | undefined;
   deadline: number;
   ctx: Context;
 };
 type Body = { bytes: Uint8Array; contentType: string | null; source: Source; digest: string };
+/** A document is valid only during the parser callback. The client owns its lifetime. */
+export type UsitcPdf = Awaited<ReturnType<typeof getDocumentProxy>>;
 /** `listRecord` is the releaseList record for `release.name`; undefined when the list lacked it. */
 type Metadata = {
   release: Release;
@@ -93,6 +99,10 @@ export interface UsitcEditionSession {
 function requestUrl(request: Request): URL {
   const url = new URL(`/reststop/${request.endpoint}`, ORIGIN);
   switch (request.endpoint) {
+    case 'file':
+      url.searchParams.set('release', request.release);
+      url.searchParams.set('filename', request.filename);
+      break;
     case 'search':
       url.searchParams.set('keyword', request.keyword);
       break;
@@ -265,6 +275,70 @@ export class UsitcService {
     return this.assemble(ctx, (session) => session.getReleases());
   }
 
+  /**
+   * A PDF is pinned by its file URL. Historical documents use their own metadata, never
+   * the current release's. The deadline covers selection, transfer and page extraction.
+   */
+  getPdf<T>(
+    filename: string,
+    edition: string | undefined,
+    ctx: Context,
+    parse: (pdf: UsitcPdf, edition: string, signal: AbortSignal) => Promise<T>,
+  ): Promise<EditionResult<T> & { digest: string }> {
+    return this.operation(ctx, async (op) => {
+      const release = await this.documentRelease(filename, edition, op);
+      const body = await this.request({ endpoint: 'file', release: release.name, filename }, op);
+      const { source, digest } = body;
+      op.signal.throwIfAborted();
+      try {
+        if (new TextDecoder().decode(body.bytes.subarray(0, 5)) !== '%PDF-')
+          throw new Error('Missing PDF signature.');
+        const pdf = await getDocumentProxy(body.bytes, { verbosity: 0, stopAtErrors: true });
+        try {
+          op.signal.throwIfAborted();
+          const data = await parse(pdf, release.name, op.signal);
+          op.signal.throwIfAborted();
+          return { data, release, source, digest, notices: [] };
+        } finally {
+          await pdf.loadingTask.destroy();
+        }
+      } catch (cause) {
+        op.signal.throwIfAborted();
+        if (cause instanceof McpError) throw cause;
+        throw serviceUnavailable(
+          `Could not read a complete ${filename} for ${release.name} from ${source.scheduleUrl}.`,
+          { reason: 'pdf_unreadable', retryable: false, sourceUrl: source.scheduleUrl },
+          { cause },
+        );
+      }
+    });
+  }
+
+  private async documentRelease(
+    filename: string,
+    edition: string | undefined,
+    op: Operation,
+  ): Promise<Release> {
+    if (edition === undefined) {
+      const current = await this.currentRelease(op, false);
+      if (filename === 'Change Record' && !current.listRecord)
+        throw serviceUnavailable(
+          'USITC has not listed its current edition yet. Retry after the release list updates.',
+        );
+      return current.release;
+    }
+    const list = await this.request({ endpoint: 'releaseList' }, op);
+    const record = this.json(list, releaseListSchema).find((r) => r.name === edition);
+    if (!record)
+      throw validationError(
+        'Choose an edition name from usitc_list_reference with topic releases.',
+        {
+          reason: 'invalid_edition',
+        },
+      );
+    return normalizeRelease(record, undefined, list.source.retrievedAt);
+  }
+
   /** Fetch flat USITC keyword results without sending unsupported country filters. */
   search(query: string, ctx: Context): Promise<EditionResult<RowsSnapshot>> {
     return this.assemble(ctx, (session) => session.search(query));
@@ -335,7 +409,7 @@ export class UsitcService {
           getReleases: async () => {
             fetched = true;
             const body = await this.request({ endpoint: 'releaseList' }, op);
-            const records = this.json(body, z.array(releaseRecordSchema));
+            const records = this.json(body, releaseListSchema);
             components.push({ release: metadata.release, source: body.source, notices: [] });
             return records;
           },
@@ -382,7 +456,7 @@ export class UsitcService {
           }
           fetched = true;
           const body = await this.request(request, op);
-          const raw = this.json(body, z.array(tariffRecordSchema));
+          const raw = this.json(body, tariffRowsSchema);
           const notices = [CONSISTENCY_NOTICE];
           if (raw.some((row) => row.addiitionalDuties != null))
             notices.push(
@@ -510,10 +584,9 @@ export class UsitcService {
     const listRecord =
       kept?.name === current.name
         ? kept
-        : this.json(
-            await this.request({ endpoint: 'releaseList' }, op),
-            z.array(releaseRecordSchema),
-          ).find((record) => record.name === current.name);
+        : this.json(await this.request({ endpoint: 'releaseList' }, op), releaseListSchema).find(
+            (record) => record.name === current.name,
+          );
     const metadata = {
       release: normalizeRelease(current, listRecord, body.source.retrievedAt),
       listRecord,
@@ -572,7 +645,6 @@ export class UsitcService {
     try {
       return await task({
         signal,
-        callerSignal: ctx.signal,
         deadline: this.now() + OPERATION_MS,
         ctx,
       });
@@ -588,75 +660,17 @@ export class UsitcService {
   private request(request: Request, op: Operation): Promise<Body> {
     const remaining = () => Math.max(0, op.deadline - this.now());
     return withRetry(
-      () =>
-        pacer.run(
-          async (queueSignal) => {
-            queueSignal.throwIfAborted();
-            const controller = new AbortController();
-            const attemptError = timeout('USITC request exceeded its attempt budget.');
-            const timer = setTimeout(
-              () => controller.abort(attemptError),
-              Math.min(ATTEMPT_MS, remaining()),
-            );
-            const signal = AbortSignal.any([queueSignal, controller.signal]);
-            try {
-              const url = requestUrl(request);
-              const html =
-                request.endpoint === 'getChapterNotes' || request.endpoint === 'getSectionNotes';
-              const response = await this.fetch(url, {
-                signal,
-                redirect: 'manual',
-                headers: {
-                  Accept: html ? 'text/plain, text/html' : 'application/json',
-                  'User-Agent': this.userAgent,
-                },
-              });
-              if (!response.ok) {
-                const error = await httpErrorFromResponse(response, {
-                  service: 'USITC',
-                  captureBody: false,
-                  codeOverride: (status) =>
-                    status === 400 ? JsonRpcErrorCode.InternalError : undefined,
-                  data: {
-                    retryable: RETRY_STATUSES.has(response.status),
-                    endpoint: request.endpoint,
-                    ...(response.status === 403 && { recovery: { hint: USITC_FORBIDDEN_HINT } }),
-                  },
-                });
-                await response.body?.cancel();
-                throw error;
-              }
-              const bytes = await readBody(response, signal);
-              signal.throwIfAborted();
-              // Every JSON endpoint is screened here, before json() parses the body.
-              if (!html && HTML_DOCUMENT.test(new TextDecoder().decode(bytes)))
-                throw serviceUnavailable('USITC returned HTML instead of JSON.');
-              return {
-                bytes,
-                contentType: response.headers.get('content-type'),
-                digest: hash(bytes),
-                source: {
-                  agency: 'USITC' as const,
-                  scheduleUrl: url.href,
-                  retrievedAt: new Date(this.now()).toISOString(),
-                },
-              };
-            } catch (error) {
-              if (op.callerSignal?.aborted) throw op.callerSignal.reason;
-              if (queueSignal.aborted) throw queueSignal.reason;
-              if (controller.signal.aborted) throw attemptError;
-              if (error instanceof McpError) throw error;
-              throw serviceUnavailable(
-                'USITC request or response body could not be read.',
-                { endpoint: request.endpoint },
-                { cause: error },
-              );
-            } finally {
-              clearTimeout(timer);
-            }
-          },
-          { signal: op.signal, maxWaitMs: remaining() },
-        ),
+      async ({ signal }) => {
+        // A missing header re-enters the queue without consuming an ordinary retry.
+        for (;;) {
+          signal.throwIfAborted();
+          const body = await pacer.run((queued) => this.attempt(request, queued), {
+            signal,
+            maxWaitMs: remaining(),
+          });
+          if (body) return body;
+        }
+      },
       {
         signal: op.signal,
         deadlineMs: remaining(),
@@ -669,6 +683,79 @@ export class UsitcService {
         isTransient: defaultIsTransient,
       },
     );
+  }
+
+  /** Only a header timeout returns undefined. The operation signal bounds both phases. */
+  private async attempt(request: Request, queued: AbortSignal): Promise<Body | undefined> {
+    queued.throwIfAborted();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([queued, controller.signal]);
+    const headerTimeout = timeout('USITC did not return headers within five seconds.');
+    let timer = setTimeout(() => controller.abort(headerTimeout), HEADER_MS);
+    try {
+      const url = requestUrl(request);
+      const html = request.endpoint === 'getChapterNotes' || request.endpoint === 'getSectionNotes';
+      const pdf = request.endpoint === 'file';
+      const response = await this.fetch(url, {
+        signal,
+        redirect: 'manual',
+        headers: {
+          Accept: pdf
+            ? 'application/pdf, application/octet-stream'
+            : html
+              ? 'text/plain, text/html'
+              : 'application/json',
+          'User-Agent': this.userAgent,
+        },
+      });
+      clearTimeout(timer);
+      signal.throwIfAborted();
+      timer = setTimeout(
+        () => controller.abort(timeout('USITC body exceeded its time budget.')),
+        BODY_MS,
+      );
+      if (!response.ok) {
+        const error = await httpErrorFromResponse(response, {
+          service: pdf ? `USITC (${url.href})` : 'USITC',
+          captureBody: false,
+          codeOverride: (status) => (status === 400 ? JsonRpcErrorCode.InternalError : undefined),
+          data: {
+            retryable: RETRY_STATUSES.has(response.status),
+            endpoint: request.endpoint,
+            ...(pdf && { sourceUrl: url.href }),
+            ...(response.status === 403 && { recovery: { hint: USITC_FORBIDDEN_HINT } }),
+          },
+        });
+        await response.body?.cancel();
+        throw error;
+      }
+      const bytes = await readBody(response, signal);
+      signal.throwIfAborted();
+      if (!pdf && !html && HTML_DOCUMENT.test(new TextDecoder().decode(bytes)))
+        throw serviceUnavailable('USITC returned HTML instead of JSON.');
+      return {
+        bytes,
+        contentType: response.headers.get('content-type'),
+        digest: hash(bytes),
+        source: {
+          agency: 'USITC',
+          scheduleUrl: url.href,
+          retrievedAt: new Date(this.now()).toISOString(),
+        },
+      };
+    } catch (error) {
+      queued.throwIfAborted();
+      if (controller.signal.reason === headerTimeout) return undefined;
+      controller.signal.throwIfAborted();
+      if (error instanceof McpError) throw error;
+      throw serviceUnavailable(
+        'USITC request or response body could not be read.',
+        { endpoint: request.endpoint },
+        { cause: error },
+      );
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

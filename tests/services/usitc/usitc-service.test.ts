@@ -237,6 +237,61 @@ describe('USITC source boundary', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('retries unanswered requests without spending the HTTP retry allowance', async () => {
+    let attempt = 0;
+    const { service, requests, ctx } = await setup(async (url, { signal }) => {
+      attempt++;
+      if (attempt === 2 || attempt === 6) return new Response('', { status: 503 });
+      if (attempt <= 7)
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      return url.pathname.endsWith('currentRelease') ? json({ name: 'A' }) : json([]);
+    });
+    expect((await drive(service.getCurrentRelease(ctx))).release.name).toBe('A');
+    expect(requests).toHaveLength(9);
+    expect(requests[1]!.at - requests[0]!.at).toBe(5000);
+    for (let i = 1; i < requests.length; i++)
+      expect(requests[i]!.at - requests[i - 1]!.at).toBeGreaterThanOrEqual(1000);
+  });
+
+  it('allows a full body window after delayed headers', async () => {
+    const { service, ctx, fetch } = await setup(async (url) => {
+      if (url.pathname.endsWith('releaseList')) return json([]);
+      await new Promise<void>((resolve) => setTimeout(resolve, 4900));
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            setTimeout(() => {
+              controller.enqueue(new TextEncoder().encode('{"name":"slow"}'));
+              controller.close();
+            }, 14_900);
+          },
+        }),
+      );
+    });
+    expect((await drive(service.getCurrentRelease(ctx))).release.name).toBe('slow');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('respects cancellation during a header retry', async () => {
+    const aborter = new AbortController();
+    const { service, fetch } = await setup(
+      async (_, { signal }) =>
+        new Promise<Response>((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    const reason = new DOMException('Stop', 'AbortError');
+    const result = expect(
+      service.getCurrentRelease(createMockContext({ signal: aborter.signal })),
+    ).rejects.toBe(reason);
+    await vi.advanceTimersByTimeAsync(5500);
+    aborter.abort(reason);
+    await result;
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('honors caller cancellation during a stalled body and stops requests', async () => {
     const aborter = new AbortController();
     let cancelled = false;
@@ -274,7 +329,7 @@ describe('USITC source boundary', () => {
     );
     await expect(drive(service.getCurrentRelease(ctx))).rejects.toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { retryAfter: '120', retryable: true },
+      data: { retryAfter: 120, retryable: true },
     });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
